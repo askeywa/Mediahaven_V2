@@ -1,0 +1,93 @@
+// DEBUGGING VERSION - ISOLATED GESTURE TESTING
+// This file contains test versions of gestures to isolate crash causes
+// Replace the gesture implementations in MediaSwiperScreen.tsx with these one at a time
+
+// ============================================
+// TEST 1: MINIMAL DOUBLE TAP (NO ANIMATIONS, NO HAPTICS, NO CALLBACKS)
+// ============================================
+const doubleTapGesture_MINIMAL = React.useMemo(() => {
+  return Gesture.Tap()
+    .numberOfTaps(2)
+    .onEnd(() => {
+      'worklet';
+      // ABSOLUTE MINIMUM - just toggle a shared value
+      const testValue = useSharedValue(0);
+      testValue.value = testValue.value === 0 ? 1 : 0;
+      // NO animations, NO callbacks, NO haptics, NO console.log
+    });
+}, []);
+
+// ============================================
+// TEST 2: DOUBLE TAP WITH ANIMATION ONLY
+// ============================================
+const doubleTapGesture_ANIMATION_ONLY = React.useMemo(() => {
+  return Gesture.Tap()
+    .numberOfTaps(2)
+    .onEnd(() => {
+      'worklet';
+      if (imageWidth.value <= 0 || imageHeight.value <= 0) return;
+      
+      const minZoom = minZoomLevel.value;
+      const currentScale = scale.value;
+      const isCurrentlyZoomed = currentScale > minZoom + 0.1;
+      
+      // Cancel animations
+      cancelAnimation(scale);
+      cancelAnimation(translateX);
+      cancelAnimation(translateY);
+      
+      if (isCurrentlyZoomed) {
+        scale.value = withSpring(minZoom, { damping: 15 });
+      } else {
+        scale.value = withSpring(2.0, { damping: 15 });
+      }
+      // NO callbacks, NO haptics, NO console.log
+    });
+}, []);
+
+// ============================================
+// TEST 3: DOUBLE TAP WITH CALLBACK ONLY
+// ============================================
+const doubleTapGesture_CALLBACK_ONLY = React.useMemo(() => {
+  return Gesture.Tap()
+    .numberOfTaps(2)
+    .onEnd(() => {
+      'worklet';
+      // Simple callback test
+      if (onCancelSingleTap) {
+        runOnJS(onCancelSingleTap)();
+      }
+      // NO animations, NO haptics, NO console.log
+    });
+}, [onCancelSingleTap]);
+
+// ============================================
+// TEST 4: ISOLATED LONG PRESS (NO DOUBLE TAP INTERFERENCE)
+// ============================================
+const longPressGesture_ISOLATED = React.useMemo(() => {
+  return Gesture.LongPress()
+    .minDuration(500)
+    .onStart(() => {
+      'worklet';
+      if (onLongPress) {
+        runOnJS(onLongPress)();
+      }
+      // NO haptics, NO console.log, NO zoom checks
+    });
+}, [onLongPress]);
+
+// ============================================
+// TEST 5: GESTURE COMPOSITION TEST (NO RACE)
+// ============================================
+// Test gestures individually without Race composition
+// Use only doubleTapGesture, then only longPressGesture
+
+// ============================================
+// USAGE INSTRUCTIONS:
+// ============================================
+// 1. Replace doubleTapGesture with doubleTapGesture_MINIMAL
+// 2. Test - if crash stops, issue is in animations/callbacks
+// 3. If crash persists, issue is in gesture handler itself
+// 4. Gradually add features back (animation, then callbacks, then haptics)
+// 5. Test each gesture in isolation (comment out others in Race)
+

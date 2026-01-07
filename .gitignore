@@ -1,0 +1,89 @@
+# Ignore everything by default at the repository root
+/*
+
+# Keep the root .gitignore itself
+!.gitignore
+
+# Allow only these top-level directories (case-sensitive as listed here)
+!/mobile/
+!/backend/
+!/admin/
+
+# Inside allowed directories, ignore all Markdown files
+*.md
+
+# Dependencies
+node_modules/
+package-lock.json
+yarn.lock
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Build output
+dist/
+build/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Uploads and media
+uploads/
+!uploads/.gitkeep
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# OS files
+Thumbs.db
+Desktop.ini
+
+# Testing
+coverage/
+.nyc_output/
+
+# PM2
+.pm2/
+
+# Temporary files
+*.tmp
+temp/
+tmp/
+
+# Cloudflare
+.cloudflared/
+
+# ------------------------------------------------------------------
+# Folder-specific ignores
+# ------------------------------------------------------------------
+
+# Backend
+backend/dist/
+backend/logs/
+backend/uploads/
+backend/coverage/
+backend/*.tsbuildinfo
+
+# Admin (web)
+admin/build/
+admin/coverage/
+
+# Mobile (React Native / Expo)
+mobile/android/
+mobile/ios/
+mobile/.expo/
+mobile/.expo-shared/
+mobile/coverage/
+mobile/Full screen/
+
