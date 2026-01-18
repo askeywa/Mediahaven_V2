@@ -42,6 +42,7 @@ export interface UpdateFolderDTO {
   defaultSortDirection?: 'ASC' | 'DESC';
   scheduledVisibleAt?: Date;
   scheduledHiddenAt?: Date;
+  inheritPermissions?: boolean;
 }
 
 export interface AuditLogData {
@@ -555,6 +556,12 @@ export class FolderService {
       if (data.scheduledHiddenAt !== undefined) {
         updates.push(`scheduled_hidden_at = $${paramIndex++}`);
         values.push(data.scheduledHiddenAt);
+      }
+
+      if (data.inheritPermissions !== undefined) {
+        updates.push(`inherit_permissions = $${paramIndex++}`);
+        values.push(data.inheritPermissions);
+        changes.inheritPermissions = { from: currentFolder.inherit_permissions || false, to: data.inheritPermissions };
       }
 
       if (updates.length === 0) {

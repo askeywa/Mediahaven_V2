@@ -2,7 +2,7 @@ import { Pool } from 'pg';
 import config from './environment';
 import logger from '../utils/logger';
 
-// PostgreSQL connection pool
+// PostgreSQL connection pool with optimized settings
 const pool = new Pool({
   host: config.database.host,
   port: config.database.port,
@@ -10,9 +10,17 @@ const pool = new Pool({
   user: config.database.user,
   password: config.database.password,
   ssl: config.database.ssl ? { rejectUnauthorized: false } : false,
-  max: 20,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 2000,
+
+  // Connection limits (reduced for stability)
+  max: 10, // Reduced from 20 to prevent connection exhaustion
+  min: 2, // Minimum connections to maintain
+
+  // Timeouts (prevent hanging connections)
+  idleTimeoutMillis: 30000, // Close idle connections after 30s
+  connectionTimeoutMillis: 10000, // Fail fast if connection takes >10s
+
+  // Connection validation
+  allowExitOnIdle: true, // Allow pool to close when idle
 });
 
 // Test database connection

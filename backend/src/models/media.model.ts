@@ -1,6 +1,6 @@
 import pool from '../config/database';
 import logger from '../utils/logger';
-import { getCached, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper';
+import { getCached, generateCacheKey, CACHE_TTL, __DEV__ } from '../utils/cacheHelper';
 
 export interface MediaContent {
   id: string;
@@ -62,6 +62,8 @@ export interface MediaFilters {
   categoryId?: string;
   tagId?: string;
   search?: string;
+  excludeInFolders?: boolean; // If true, exclude images that are in folders (for Home screen)
+  folderId?: string; // If provided, only show images in this folder
 }
 
 export async function createMedia(params: CreateMediaParams): Promise<MediaContent> {
@@ -169,11 +171,13 @@ export async function findAllMedia(
   sortOrder: 'ASC' | 'DESC' = 'DESC',
   userId?: string // CRITICAL FIX: Add userId to include user's like status
 ): Promise<{ media: MediaContent[]; total: number }> {
-  // 🚀 CACHE LAYER: Generate cache key based on all parameters
+  // 🚀 CACHE LAYER: Generate cache key WITHOUT userId for shared public cache
+  // CRITICAL FIX: Remove userId from cache key to allow cache sharing across users
+  // User-specific data (like status) will be added separately after cache lookup
   const cacheKeyParts = [
     'media',
     'list',
-    userId ? `user:${userId}` : 'public',
+    // ❌ REMOVED: userId ? `user:${userId}` : 'public' - causes per-user cache entries
     `page:${Math.floor(offset / limit)}`,
     `limit:${limit}`,
     `sort:${sortBy}:${sortOrder}`,
@@ -185,27 +189,26 @@ export async function findAllMedia(
   if (filters.categoryId) cacheKeyParts.push(`cat:${filters.categoryId}`);
   if (filters.tagId) cacheKeyParts.push(`tag:${filters.tagId}`);
   if (filters.search) cacheKeyParts.push(`search:${filters.search.substring(0, 20)}`);
+  if (filters.excludeInFolders) cacheKeyParts.push(`excludeInFolders:true`);
+  if (filters.folderId) cacheKeyParts.push(`folderId:${filters.folderId}`);
   
-  const cacheKey = generateCacheKey(userId ? 'private' : 'public', cacheKeyParts);
+  // CRITICAL FIX: Use 'public' cache namespace for all users (shared cache)
+  const cacheKey = generateCacheKey('public', cacheKeyParts);
   
   // 🚀 CACHE LAYER: Try cache first, fallback to DB
-  return getCached(
+  const cachedData = await getCached(
     cacheKey,
     async () => {
-      // ✅ EXISTING DB LOGIC (UNCHANGED)
+      // ✅ QUERY WITHOUT user-specific data (cacheable for all users)
       try {
-        // CRITICAL FIX: Include user's like status in query
-        // Use COALESCE to handle NULL from LEFT JOIN correctly
-        let query = userId 
-          ? 'SELECT m.*, COALESCE((ur.reaction_type = \'like\'), false) as is_liked_by_user FROM media_content m LEFT JOIN user_reactions ur ON m.id = ur.media_id AND ur.user_id = $1'
-          : 'SELECT m.*, false as is_liked_by_user FROM media_content m';
+        // CRITICAL FIX: Query WITHOUT is_liked_by_user for caching
+        // User-specific data will be added separately after cache lookup
+        let query = 'SELECT m.* FROM media_content m';
         
         const params: unknown[] = [];
-        if (userId) {
-          params.push(userId);
-        }
+        // CRITICAL FIX: Don't use userId in query params (removed from query)
         const whereClauses: string[] = [];
-        let paramCount = userId ? 2 : 1; // Start at 2 if userId is used
+        let paramCount = 1; // Start at 1 (no userId in query)
 
         // Apply filters
         if (filters.type) {
@@ -238,29 +241,104 @@ export async function findAllMedia(
           paramCount++;
         }
 
+        // Filter by folder (mutually exclusive - folderId takes precedence)
+        if (filters.folderId) {
+          query += ' INNER JOIN folder_media mf ON m.id = mf.media_id';
+          whereClauses.push(`mf.folder_id = $${paramCount++}`);
+          params.push(filters.folderId);
+        } else if (filters.excludeInFolders) {
+          // Exclude images that are in any folder (for Home screen)
+          // Show only images that are NOT in any folder
+          // Use LEFT JOIN with subquery to avoid duplicate JOINs
+          query += ` LEFT JOIN (
+            SELECT DISTINCT media_id 
+            FROM folder_media
+          ) mf_exclude ON m.id = mf_exclude.media_id`;
+          whereClauses.push(`mf_exclude.media_id IS NULL`);
+          
+          if (__DEV__) {
+            logger.debug(`Media query: excludeInFolders=true, filtering out images in folders`);
+          }
+        }
+
         if (whereClauses.length > 0) {
           query += ' WHERE ' + whereClauses.join(' AND ');
         }
 
         // Get total count
         // CRITICAL FIX: Properly extract FROM clause and build count query
+        // Remove ORDER BY/LIMIT/OFFSET from count query (they're added later)
         const fromIndex = query.indexOf(' FROM ');
-        const countQuery = `SELECT COUNT(DISTINCT m.id)${query.substring(fromIndex)}`;
+        let countQueryBase = query.substring(fromIndex);
+        
+        // Remove ORDER BY, LIMIT, OFFSET if they exist (shouldn't at this point, but safety check)
+        countQueryBase = countQueryBase.replace(/\s+ORDER\s+BY\s+[^;]*/i, '');
+        countQueryBase = countQueryBase.replace(/\s+LIMIT\s+\d+/i, '');
+        countQueryBase = countQueryBase.replace(/\s+OFFSET\s+\d+/i, '');
+        
+        const countQuery = `SELECT COUNT(DISTINCT m.id)${countQueryBase}`;
+        
+        // DEBUG: Log queries to diagnose empty results
+        if (__DEV__) {
+          logger.debug('🔍 Count query:', { 
+            query: countQuery.substring(0, 300), 
+            paramsCount: params.length, 
+            filters,
+            userId: userId || 'unauthenticated',
+          });
+        }
+        
         const countResult = await pool.query(countQuery, params);
         const total = parseInt(countResult.rows[0].count);
+        
+        // DEBUG: Log count result
+        if (__DEV__) {
+          logger.debug('📊 Count query result:', { 
+            total, 
+            count: countResult.rows[0].count,
+            rawCount: countResult.rows[0].count,
+          });
+        }
 
         // Add sorting and pagination
-        // CRITICAL FIX: Whitelist validation + safe construction to prevent SQL injection
-        const validSortColumns = ['created_at', 'view_count', 'like_count', 'updated_at'];
-        const sortColumn = validSortColumns.includes(sortBy) ? sortBy : 'created_at';
+        // CRITICAL FIX: Use column mapping instead of string interpolation to prevent SQL injection
+        // SAFE VERSION: Map column names to actual database columns
+        const SORT_COLUMN_MAP: Record<string, string> = {
+          'created_at': 'm.created_at',
+          'upload_date': 'm.created_at', // Alias for upload_date
+          'view_count': 'm.view_count',
+          'like_count': 'm.like_count',
+          'updated_at': 'm.updated_at',
+        };
         
-        // CRITICAL FIX: Validate sortOrder too (prevent injection via sortOrder)
-        const validSortOrder = sortOrder === 'ASC' || sortOrder === 'DESC' ? sortOrder : 'DESC';
+        // Use column mapping - prevents SQL injection even if validation is bypassed
+        const safeColumn = SORT_COLUMN_MAP[sortBy] || 'm.created_at';
         
-        query += ` ORDER BY m.${sortColumn} ${validSortOrder} LIMIT $${paramCount++} OFFSET $${paramCount++}`;
+        // CRITICAL FIX: Validate sortOrder and use safe value
+        const safeOrder = (sortOrder === 'ASC' || sortOrder === 'DESC') ? sortOrder : 'DESC';
+        
+        query += ` ORDER BY ${safeColumn} ${safeOrder} LIMIT $${paramCount++} OFFSET $${paramCount++}`;
         params.push(limit, offset);
 
+        // DEBUG: Log the actual SELECT query
+        if (__DEV__) {
+          logger.debug('🔍 SELECT query:', { 
+            query: query.substring(0, 300), 
+            paramsCount: params.length,
+            filters,
+          });
+        }
+
         const result = await pool.query(query, params);
+
+        // DEBUG: Log result count
+        if (__DEV__) {
+          logger.debug('📊 Query result:', { 
+            rowCount: result.rows.length, 
+            total,
+            firstRow: result.rows[0] ? { id: result.rows[0].id, title: result.rows[0].title } : null,
+          });
+        }
 
         return {
           media: result.rows.map(transformMediaRow),
@@ -273,6 +351,44 @@ export async function findAllMedia(
     },
     CACHE_TTL.MEDIA_LIST // 5 minutes cache
   );
+
+  // CRITICAL FIX: Add user-specific data (like status) separately after cache lookup
+  // This allows cache sharing across all users while still providing user-specific data
+  if (userId && cachedData.media.length > 0) {
+    const mediaIds = cachedData.media.map(m => m.id);
+    
+    // Query user's like status for all media in batch (not cached)
+    const likeQuery = `
+      SELECT media_id 
+      FROM user_reactions 
+      WHERE user_id = $1 
+        AND media_id = ANY($2::uuid[]) 
+        AND reaction_type = 'like'
+    `;
+    
+    try {
+      const likeResult = await pool.query(likeQuery, [userId, mediaIds]);
+      const likedIds = new Set(likeResult.rows.map(r => r.media_id));
+      
+      // Add like status to each media item
+      cachedData.media.forEach(media => {
+        media.isLikedByUser = likedIds.has(media.id);
+      });
+    } catch (error) {
+      // If like query fails, just leave isLikedByUser as false (default)
+      logger.warn('Failed to fetch user like status, defaulting to false:', error);
+      cachedData.media.forEach(media => {
+        media.isLikedByUser = false;
+      });
+    }
+  } else {
+    // No userId - set isLikedByUser to false for all items
+    cachedData.media.forEach(media => {
+      media.isLikedByUser = false;
+    });
+  }
+
+  return cachedData;
 }
 
 export async function updateMedia(

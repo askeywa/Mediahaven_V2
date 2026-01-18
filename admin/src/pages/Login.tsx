@@ -71,6 +71,17 @@ const Login: React.FC = () => {
               margin="normal"
               required
               autoFocus
+              variant="outlined"
+              sx={{
+                mb: 2,
+                '& .MuiInputBase-input': {
+                  padding: '14px 14px',
+                },
+                '& .MuiInputLabel-root': {
+                  backgroundColor: 'white',
+                  padding: '0 4px',
+                },
+              }}
             />
             <TextField
               fullWidth
@@ -80,6 +91,17 @@ const Login: React.FC = () => {
               onChange={(e) => setPassword(e.target.value)}
               margin="normal"
               required
+              variant="outlined"
+              sx={{
+                mb: 2,
+                '& .MuiInputBase-input': {
+                  padding: '14px 14px',
+                },
+                '& .MuiInputLabel-root': {
+                  backgroundColor: 'white',
+                  padding: '0 4px',
+                },
+              }}
             />
             <Button
               type="submit"

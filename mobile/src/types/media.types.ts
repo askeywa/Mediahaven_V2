@@ -51,6 +51,8 @@ export interface MediaFilters {
   limit?: number;
   sortBy?: string;
   sortOrder?: 'ASC' | 'DESC';
+  excludeInFolders?: boolean; // If true, exclude images that are in folders (for Home screen)
+  folderId?: string; // If provided, only show images in this folder
 }
 
 export interface MediaListResponse {

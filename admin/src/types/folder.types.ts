@@ -54,6 +54,7 @@ export interface UpdateFolderDTO {
   defaultSortDirection?: 'ASC' | 'DESC';
   scheduledVisibleAt?: string;
   scheduledHiddenAt?: string;
+  inheritPermissions?: boolean;
 }
 
 export interface FolderMedia {

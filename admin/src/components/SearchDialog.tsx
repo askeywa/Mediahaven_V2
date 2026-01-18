@@ -30,6 +30,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import { searchService, SearchResult } from '../services/search.service';
 import { useNavigate } from 'react-router-dom';
+import FolderAccessTags from './FolderAccessTags';
 
 interface SearchDialogProps {
   open: boolean;
@@ -120,17 +121,21 @@ const SearchDialog: React.FC<SearchDialogProps> = ({
               </ListItemIcon>
               <ListItemText
                 primary={folder.name}
+                secondaryTypographyProps={{ component: 'div' }}
                 secondary={
-                  <Box sx={{ display: 'flex', gap: 1, mt: 0.5 }}>
-                    {folder.description && (
-                      <Typography variant="caption" color="text.secondary">
-                        {folder.description}
-                      </Typography>
-                    )}
-                    <Chip label={`${folder.mediaCount} items`} size="small" variant="outlined" />
-                    {folder.subfolderCount > 0 && (
-                      <Chip label={`${folder.subfolderCount} folders`} size="small" variant="outlined" />
-                    )}
+                  <Box component="div" sx={{ mt: 0.5 }}>
+                    <Box sx={{ display: 'flex', gap: 1, mb: 0.5, flexWrap: 'wrap' }}>
+                      {folder.description && (
+                        <Typography variant="caption" color="text.secondary">
+                          {folder.description}
+                        </Typography>
+                      )}
+                      <Chip label={`${folder.mediaCount} items`} size="small" variant="outlined" />
+                      {folder.subfolderCount > 0 && (
+                        <Chip label={`${folder.subfolderCount} folders`} size="small" variant="outlined" />
+                      )}
+                    </Box>
+                    <FolderAccessTags folder={folder} size="small" />
                   </Box>
                 }
               />

@@ -142,10 +142,18 @@ export const getLikedMedia = async (filters: MediaFilters = {}): Promise<MediaLi
       params.append('sortOrder', sanitizedFilters.sortOrder);
     }
     
+    // CRITICAL FIX: Add cache-busting timestamp to query params
+    // Note: Backend ignores this parameter, but it ensures each request is unique
+    // This helps prevent any intermediate caching layers from returning stale data
+    const timestamp = Date.now();
+    params.append('_t', String(timestamp));
+    
     const queryString = params.toString();
-    const url = queryString 
-      ? `${API_ENDPOINTS.REACTIONS.LIKED_MEDIA}?${queryString}`
-      : API_ENDPOINTS.REACTIONS.LIKED_MEDIA;
+    const url = `${API_ENDPOINTS.REACTIONS.LIKED_MEDIA}?${queryString}`;
+    
+    if (__DEV__) {
+      console.log(`📡 Fetching liked media with cache-bust: ${timestamp}`);
+    }
     
     const response = await apiClient.get(url);
     

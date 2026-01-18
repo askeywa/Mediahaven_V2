@@ -10,6 +10,8 @@ import FavoritesScreen from '../screens/app/FavoritesScreen';
 import CollectionsScreen from '../screens/app/CollectionsScreen';
 import LikedScreen from '../screens/app/LikedScreen';
 import SearchScreen from '../screens/app/SearchScreen';
+import FoldersScreen from '../screens/app/FoldersScreen';
+import FolderContentScreen from '../screens/app/FolderContentScreen';
 
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
@@ -108,6 +110,43 @@ const ProfileStack: React.FC = () => {
 };
 
 /**
+ * Folders Stack - Includes Folders screen, Folder Content, and Media Detail screens
+ */
+const FoldersStack: React.FC = () => {
+  return (
+    <Stack.Navigator
+      screenOptions={{
+        headerShown: false,
+      }}
+    >
+      <Stack.Screen name="FoldersMain" component={FoldersScreen} />
+      <Stack.Screen 
+        name="FolderContent" 
+        component={FolderContentScreen}
+        options={{
+          presentation: 'card',
+        }}
+      />
+      <Stack.Screen 
+        name="MediaDetail" 
+        component={MediaDetailScreen}
+        options={{
+          presentation: 'modal',
+        }}
+      />
+      <Stack.Screen
+        name="MediaSwiper"
+        component={MediaSwiperScreen}
+        options={{
+          headerShown: false,
+          presentation: 'modal',
+        }}
+      />
+    </Stack.Navigator>
+  );
+};
+
+/**
  * App Navigator - Main navigation for authenticated users
  */
 const AppNavigator: React.FC = () => {
@@ -130,6 +169,14 @@ const AppNavigator: React.FC = () => {
         options={{
           tabBarLabel: 'Home',
           tabBarIcon: ({ color }) => <TabIcon name="🏠" color={color} />,
+        }}
+      />
+      <Tab.Screen
+        name="Folders"
+        component={FoldersStack}
+        options={{
+          tabBarLabel: 'Folders',
+          tabBarIcon: ({ color }) => <TabIcon name="📁" color={color} />,
         }}
       />
       <Tab.Screen

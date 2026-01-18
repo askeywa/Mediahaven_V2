@@ -13,15 +13,15 @@ import {
   ScrollView,
   Alert,
 } from 'react-native';
+import Carousel from 'react-native-reanimated-carousel';
 import { useRoute, useNavigation, RouteProp, useFocusEffect } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
-import Animated, { 
-  useAnimatedStyle, 
-  useSharedValue, 
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
   withTiming,
   withSpring,
-  withRepeat,
   runOnJS,
   cancelAnimation
 } from 'react-native-reanimated';
@@ -41,7 +41,7 @@ import VideoPlayer from '../../components/media/VideoPlayer';
 type SwiperRouteParams = {
   mediaItems: MediaContent[];
   initialIndex: number;
-  context?: 'gallery' | 'favorites' | 'collection' | 'search';
+  context?: 'gallery' | 'favorites' | 'collection' | 'search' | 'folder';
 };
 
 type SwiperRouteProp = RouteProp<{ MediaSwiper: SwiperRouteParams }, 'MediaSwiper'>;
@@ -181,49 +181,13 @@ const EyeIcon: React.FC<{ size?: number; color?: string; strokeWidth?: number }>
  * Skeleton Loading Component - Animated shimmer effect
  */
 // Shimmer placeholder styles (defined inline since styles object is at bottom of file)
-const shimmerStyles = StyleSheet.create({
-  skeletonContainer: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#2A2A2A', // Dark gray background
-    overflow: 'hidden',
-  },
-  shimmerBase: {
-    position: 'absolute',
-    width: SCREEN_WIDTH * 3,
-    height: '100%',
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    transform: [{ skewX: '-20deg' }],
-  },
-});
-
-const ShimmerPlaceholder: React.FC = () => {
-  const shimmerAnimation = useSharedValue(0);
-  
-  useEffect(() => {
-    shimmerAnimation.value = withRepeat(
-      withTiming(1, { duration: 1500 }),
-      -1,
-      false
-    );
-    
-    // Cleanup: stop animation on unmount
-    return () => {
-      shimmerAnimation.value = 0;
-    };
-  }, [shimmerAnimation]);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [
-      { 
-        translateX: shimmerAnimation.value * SCREEN_WIDTH * 3 - SCREEN_WIDTH * 1.5
-      }
-    ],
-    opacity: 0.3,
-  }));
-
+/**
+ * Loading Spinner Component - Shows spinning wheel while image loads
+ */
+const LoadingSpinner: React.FC = () => {
   return (
-    <View style={shimmerStyles.skeletonContainer}>
-      <Animated.View style={[shimmerStyles.shimmerBase, animatedStyle]} />
+    <View style={styles.loadingContainer}>
+      <ActivityIndicator size="large" color="#FFFFFF" />
     </View>
   );
 };
@@ -278,6 +242,8 @@ const ZoomableImageViewer = React.forwardRef<
   // Progressive loading states: low quality (40%) → full resolution (100%)
   const [lowQualityLoaded, setLowQualityLoaded] = useState(false);
   const [fullResLoaded, setFullResLoaded] = useState(false);
+  const [lowQualityFadeOut, setLowQualityFadeOut] = useState(false); // Delay fade-out until full res is fully visible
+  const [lowQualityFailed, setLowQualityFailed] = useState(false); // Track if low quality failed (for spinner logic)
   const [error, setError] = useState(false);
   const [imageDisplaySize, setImageDisplaySize] = useState({ width: 0, height: 0 });
   const [isImageReady, setIsImageReady] = useState(false); // FIXED: Prevent premature zoom button clicks
@@ -347,6 +313,8 @@ const ZoomableImageViewer = React.forwardRef<
           React.startTransition(() => {
             setLowQualityLoaded(false);
             setFullResLoaded(false);
+            setLowQualityFadeOut(false); // Reset fade-out state
+            setLowQualityFailed(false); // Reset failure flag
             setCacheSource('network');
           });
           if (onCacheSourceChange) {
@@ -847,11 +815,10 @@ const ZoomableImageViewer = React.forwardRef<
         cancelAnimation(translateX);
         cancelAnimation(translateY);
         
-        // Double tap ONLY zooms in to 2X (or height-fit if larger)
+        // Double tap ONLY zooms in to 2X (fixed zoom level, no height-fit logic)
         const targetZoom = 2.0;
-        const finalZoom = Math.min(targetZoom, maxZoom);
-        const finalTargetScale = heightFit > finalZoom ? heightFit : finalZoom;
-        const targetState = finalTargetScale === heightFit ? 'height-fit' : 'custom';
+        const finalTargetScale = Math.min(targetZoom, maxZoom);
+        const targetState = 'custom';
         
         // Zoom in
         scale.value = withSpring(finalTargetScale, { damping: 15 });
@@ -1631,6 +1598,14 @@ const ZoomableImageViewer = React.forwardRef<
     setFullResLoaded(true);
     // Add to cache so we remember this image was fully loaded (LRU cache)
     addToFullResCache(mediaItem.id);
+    
+    // CRITICAL: Delay low quality fade-out to ensure full res is fully painted
+    // Full res (upper layer) will cover low quality as it fades in
+    // After a brief delay, fade out low quality (already hidden underneath)
+    setTimeout(() => {
+      setLowQualityFadeOut(true);
+    }, 100); // 100ms delay ensures full res is fully rendered
+    
     // Notify parent that full resolution is being shown
     if (onQualityChange) {
       onQualityChange('full');
@@ -1691,34 +1666,62 @@ const ZoomableImageViewer = React.forwardRef<
   return (
     <View style={styles.imageContainer}>
 
-      {/* Show skeleton loader only when NEITHER image has loaded AND not in cache */}
-      {!lowQualityLoaded && !fullResLoaded && !isInFullResCache(mediaItem.id) && (
-        <ShimmerPlaceholder />
+      {/* Show loading spinner while waiting for ANY image to load */}
+      {/* CRITICAL: Spinner shows until low quality OR full res successfully loads */}
+      {/* Spinner stays visible even if low quality fails (until full res loads) */}
+      {/* Spinner will NEVER show during low-to-high quality transition */}
+      {/* Condition: Show spinner if no image is visible yet */}
+      {/* If low quality failed, spinner stays until full res loads */}
+      {!fullResLoaded && !isInFullResCache(mediaItem.id) && !error && 
+       (lowQualityFailed || !lowQualityLoaded) && (
+        <LoadingSpinner />
+      )}
+
+      {/* Show error message if both images failed to load */}
+      {/* Error shows when: error state is true AND no image is visible (full res not loaded) */}
+      {error && !fullResLoaded && (
+        <View style={styles.errorContainer}>
+          <Text style={styles.errorText}>Failed to load image</Text>
+          <Text style={styles.errorSubtext}>Please check your connection and try again</Text>
+        </View>
       )}
 
       {/* Low Quality - 40% JPEG quality, same dimensions as original - shown FIRST */}
+      {/* CRITICAL: Low quality stays at opacity 1 until full res is fully rendered and visible */}
+      {/* Full res (upper layer) covers low quality as it fades in, preventing black screen */}
+      {/* After full res reaches opacity 1, low quality fades out (already hidden underneath) */}
       {hasLowQuality && lowQualityUrl && (
         <Image
           source={{ uri: lowQualityUrl }}
           style={[
             styles.image,
             styles.imageAbsolute,
-            { opacity: fullResLoaded ? 0 : (lowQualityLoaded ? 1 : 0) }
+            { opacity: (fullResLoaded && lowQualityFadeOut) ? 0 : (lowQualityLoaded ? 1 : 0) }
           ]}
-          resizeMode="contain"
+          resizeMode="cover"
           onLayout={handleImageLayout}
           onLoad={handleLowQualityLoad}
           onError={() => {
             console.error('🖼️ ZoomableImageViewer: Low quality error, loading full resolution immediately');
-            // Low quality failed - immediately trigger full res loading
-            setLowQualityLoaded(true); // Mark as loaded to trigger full res
-            // This will cause the useEffect to start loading full resolution
+            // Low quality failed - trigger full res loading immediately
+            // CRITICAL: Set lowQualityLoaded=true to trigger full res source prop
+            // BUT: Don't set lowQualityLoaded=true - keep it false so spinner stays visible
+            // Instead, use lowQualityFailed flag to track failure
+            setLowQualityFailed(true);
+            setLowQualityLoaded(true); // Triggers full res loading (see source prop condition line 1728)
+            // Spinner will stay visible because fullResLoaded is still false
+            // This prevents blank screen while full res loads
+            if (!hasFullRes || !fullResUrl) {
+              // No full res available - show error immediately
+              handleImageError('Low quality failed and no full resolution available');
+            }
           }}
         />
       )}
 
       {/* Full Resolution - 100% quality, same dimensions - shown FINALLY */}
       {/* ALWAYS render Image component, control loading via source prop */}
+      {/* Uses opacity transition ONLY: fades in when loaded, no spinner during transition */}
       {hasFullRes && (
         <GestureDetector gesture={composedGesture}>
           <Animated.View style={[styles.imageWrapper, animatedStyle]}>
@@ -1726,18 +1729,19 @@ const ZoomableImageViewer = React.forwardRef<
               key={`fullres-${mediaItem.id}`}
               source={
                 // Provide source when:
-                // 1. Low quality loaded (progressive loading) OR
-                // 2. No low quality exists (skip to full res) OR  
-                // 3. Image was previously fully loaded (use cache, skip low quality)
-                ((lowQualityLoaded || !hasLowQuality || isInFullResCache(mediaItem.id)) && fullResUrl)
+                // 1. Low quality loaded successfully (progressive loading) OR
+                // 2. Low quality failed (fallback to full res) OR
+                // 3. No low quality exists (skip to full res) OR  
+                // 4. Image was previously fully loaded (use cache, skip low quality)
+                ((lowQualityLoaded || lowQualityFailed || !hasLowQuality || isInFullResCache(mediaItem.id)) && fullResUrl)
                   ? { uri: fullResUrl, cache: 'force-cache' }
                   : undefined // undefined prevents loading, component stays mounted
               }
               style={[
                 styles.image,
-                { opacity: fullResLoaded ? 1 : 0 }
+                { opacity: fullResLoaded ? 1 : 0 } // Opacity-only transition: 0 → 1 when loaded
               ]}
-              resizeMode="contain"
+              resizeMode="cover"
               onLayout={handleImageLayout}
               onLoad={handleFullResLoad}
               onLoadStart={() => {
@@ -1752,7 +1756,17 @@ const ZoomableImageViewer = React.forwardRef<
               }}
               onError={(error) => {
                 console.error('🖼️ ZoomableImageViewer: Full resolution image error', error);
-                if (!hasLowQuality) handleImageError('Full resolution failed');
+                // Full res failed - check if low quality loaded
+                if (lowQualityLoaded) {
+                  // Low quality is showing - user still sees something, just not full res
+                  // Don't show error, low quality is acceptable fallback
+                  if (__DEV__) {
+                    console.warn('🖼️ ZoomableImageViewer: Full resolution failed, but low quality is showing');
+                  }
+                } else {
+                  // Both failed - show error
+                  handleImageError('Both low quality and full resolution failed to load');
+                }
               }}
               accessible={false}
             />
@@ -2044,6 +2058,12 @@ const MediaSwiperScreen: React.FC = () => {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const flatListRef = useRef<FlatList>(null);
+  const carouselRef = useRef<any>(null);
+  
+  // INSTAGRAM-STYLE OPTIMIZATION: Toggle between FlatList (current) and Carousel (optimized)
+  // Set USE_CAROUSEL to true to test react-native-reanimated-carousel for buttery smooth swiping
+  // The carousel uses Reanimated 2/3 for 60fps animations - feels like Instagram!
+  const USE_CAROUSEL = false; // Change to true to test the optimized carousel
   
   const { mediaItems: initialMediaItems, initialIndex = 0 } = route.params;
   // CRITICAL FIX: Create mutable copy of mediaItems to update like counts
@@ -2058,18 +2078,46 @@ const MediaSwiperScreen: React.FC = () => {
   const [currentImageQuality, setCurrentImageQuality] = useState<'low' | 'full'>('low');
   const [currentImageCacheSource, setCurrentImageCacheSource] = useState<'cache' | 'network'>('network');
   const [isImageReady, setIsImageReady] = useState(false); // Track if current image is ready for zoom
-  const zoomableImageRef = useRef<{ zoomIn: () => void; zoomOut: () => void; isReady: boolean }>(null);
+  const zoomableImageRef = useRef<{ zoomIn: () => void; zoomOut: () => void; isReady: boolean } | null>(null);
+  // CRITICAL FIX: Map of refs for all images to ensure zoom works on all images
+  const imageRefsMap = useRef<Map<string, { zoomIn: () => void; zoomOut: () => void; isReady: boolean }>>(new Map());
   
   // BUG FIX: Single tap timeout ref for cleanup
   const singleTapTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   
-  // Swipe threshold tracking for 5% snap
+  // Track scroll position for gesture coordination
   const scrollOffsetRef = useRef(0);
-  const scrollStartOffsetRef = useRef(0);
   const isDraggingRef = useRef(false);
+  const scrollStartTimeRef = useRef(0);
+  const scrollStartOffsetRef = useRef(0);
+  
+  // INSTAGRAM-STYLE: Ultra-smooth thresholds (maximum responsiveness)
+  // Use velocity (swipe speed) OR distance - whichever triggers first
+  const SWIPE_DISTANCE_THRESHOLD = SCREEN_WIDTH * 0.05; // 5% of screen (ultra-responsive - very light swipe triggers)
+  const SWIPE_VELOCITY_THRESHOLD = 150; // pixels per second (very easy to trigger - even slow swipes work)
 
 
   const currentMedia = mediaItems[currentIndex];
+  
+  // CRITICAL FIX: Update zoomableImageRef when currentMedia changes
+  // This ensures zoom button always targets the currently visible image
+  useEffect(() => {
+    if (currentMedia?.id) {
+      const currentImageRef = imageRefsMap.current.get(currentMedia.id);
+      if (currentImageRef) {
+        zoomableImageRef.current = currentImageRef;
+        if (__DEV__) {
+          console.log('📱 MediaSwiperScreen: Updated zoom ref for current image', { 
+            imageId: currentMedia.id,
+            hasRef: !!currentImageRef 
+          });
+        }
+      } else {
+        // Ref not yet available - will be set when component mounts
+        zoomableImageRef.current = null;
+      }
+    }
+  }, [currentMedia?.id]);
   
   // CENTRALIZED STATE: Use shared hook for like functionality
   const { 
@@ -2090,9 +2138,12 @@ const MediaSwiperScreen: React.FC = () => {
     // Hook handles initialization automatically
   }, [initialMediaItems]);
 
-  // Reset image ready state when current media changes
+  // Reset image ready state and zoom state when current media changes
   useEffect(() => {
     setIsImageReady(false);
+    // CRITICAL FIX: Reset zoom state when swiping to new image
+    // This ensures zoom button shows correct icon and state matches actual zoom level
+    setIsImageZoomed(false);
   }, [currentMedia?.id]);
 
   // Reset quality indicator when current media changes
@@ -2288,38 +2339,70 @@ const MediaSwiperScreen: React.FC = () => {
     itemVisiblePercentThreshold: 50,
   }).current;
 
-  // Custom swipe threshold: 4% of screen width (sweet spot for responsiveness without false triggers)
-  const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.04; // 4% of screen width
-
-  // Handle scroll to track current position
+  // INSTAGRAM-STYLE SMOOTH SCROLLING: Let FlatList handle native momentum
+  // Remove custom snap logic that fights with native physics
+  
+  // Handle scroll to track current position (minimal, no interference)
   const handleScroll = useCallback((event: any) => {
     const offsetX = event.nativeEvent.contentOffset.x;
     scrollOffsetRef.current = offsetX;
   }, []);
 
-  // Handle scroll begin to track starting position
+  // INSTAGRAM-STYLE: Preload on scroll start for instant feel + track swipe metrics
   const handleScrollBeginDrag = useCallback((event: any) => {
-    const offsetX = event.nativeEvent.contentOffset.x;
-    scrollStartOffsetRef.current = offsetX;
     isDraggingRef.current = true;
-  }, []);
+    scrollStartTimeRef.current = Date.now();
+    scrollStartOffsetRef.current = event.nativeEvent.contentOffset.x;
+    
+    // Aggressively preload adjacent images when user starts swiping
+    // This ensures images are ready before they're visible
+    const nextIndex = currentIndex + 1;
+    const prevIndex = currentIndex - 1;
+    
+    [nextIndex, prevIndex].forEach((index) => {
+      if (index >= 0 && index < mediaItems.length) {
+        const item = mediaItems[index];
+        if (item?.type === 'image' && !isInFullResCache(item.id)) {
+          // CRITICAL: Preload low quality when user starts swiping (needs instant feedback)
+          // This is different from background preloading - user is actively swiping, needs fast response
+          // Low quality loads faster, provides instant visual feedback
+          if (item.lowQualityPath) {
+            const lowQualityUrl = getLowQualityImageUrl(item.lowQualityPath);
+            if (lowQualityUrl) {
+              Image.prefetch(lowQualityUrl).catch(() => {});
+            }
+          }
+        }
+      }
+    });
+  }, [currentIndex, mediaItems]);
 
-  // Handle scroll end to snap if threshold exceeded
+  // INSTAGRAM-STYLE: Smart swipe detection using velocity OR distance
+  // This makes it feel smooth - light swipes with speed OR longer swipes both work
   const handleScrollEndDrag = useCallback((event: any) => {
     if (!isDraggingRef.current) return;
-    isDraggingRef.current = false;
     
     const offsetX = event.nativeEvent.contentOffset.x;
     const dragDistance = offsetX - scrollStartOffsetRef.current;
-    const absDragDistance = Math.abs(dragDistance);
-
-    // If dragged more than 4% threshold, snap to next/previous
-    if (absDragDistance > SWIPE_THRESHOLD) {
+    const dragDuration = Date.now() - scrollStartTimeRef.current;
+    
+    // Calculate velocity (pixels per second)
+    const velocity = dragDuration > 0 ? Math.abs(dragDistance) / (dragDuration / 1000) : 0;
+    const absDistance = Math.abs(dragDistance);
+    
+    // INSTAGRAM-STYLE: Ultra-smooth detection - proceed if EITHER condition is met:
+    // 1. Swiped far enough (5% of screen - extremely light swipe) OR
+    // 2. Swiped fast enough (velocity > 150 px/s - very easy to trigger, even slow swipes)
+    const shouldProceed = absDistance > SWIPE_DISTANCE_THRESHOLD || velocity > SWIPE_VELOCITY_THRESHOLD;
+    
+    // Ultra-responsive minimum movement threshold
+    if (shouldProceed && absDistance > 5) { // Minimum 5px movement (ultra-sensitive)
       const targetIndex = dragDistance > 0 
-        ? Math.min(currentIndex + 1, mediaItems.length - 1) // Swipe right (positive drag) = next image
-        : Math.max(currentIndex - 1, 0); // Swipe left (negative drag) = previous image
+        ? Math.min(currentIndex + 1, mediaItems.length - 1) // Swipe right = next
+        : Math.max(currentIndex - 1, 0); // Swipe left = previous
       
       if (targetIndex !== currentIndex && flatListRef.current) {
+        // Ultra-smooth scroll with optimized timing
         flatListRef.current.scrollToIndex({ 
           index: targetIndex, 
           animated: true 
@@ -2327,7 +2410,7 @@ const MediaSwiperScreen: React.FC = () => {
         setCurrentIndex(targetIndex);
       }
     } else {
-      // If dragged less than 4%, snap back to current image
+      // Very light swipe - snap back with smooth spring animation
       if (flatListRef.current) {
         flatListRef.current.scrollToIndex({ 
           index: currentIndex, 
@@ -2335,26 +2418,21 @@ const MediaSwiperScreen: React.FC = () => {
         });
       }
     }
-  }, [currentIndex, mediaItems.length, SWIPE_THRESHOLD]);
-
-  // Handle momentum scroll end (for fast swipes that continue after release)
-  const handleMomentumScrollEnd = useCallback((event: any) => {
-    // Only handle momentum if we weren't already handling a drag (to avoid conflicts)
-    if (isDraggingRef.current) return;
     
+    isDraggingRef.current = false;
+  }, [currentIndex, mediaItems.length, SWIPE_DISTANCE_THRESHOLD, SWIPE_VELOCITY_THRESHOLD]);
+  
+  // Handle momentum scroll end - only update index, don't interfere with scroll
+  const handleMomentumScrollEnd = useCallback((event: any) => {
     const offsetX = event.nativeEvent.contentOffset.x;
     const expectedIndex = Math.round(offsetX / SCREEN_WIDTH);
-    
-    // Ensure we're on a valid index
     const clampedIndex = Math.max(0, Math.min(expectedIndex, mediaItems.length - 1));
-    if (clampedIndex !== currentIndex && flatListRef.current) {
-      // Snap to the closest valid index
-      flatListRef.current.scrollToIndex({ 
-        index: clampedIndex, 
-        animated: true 
-      });
+    
+    // Only update state if index changed - don't call scrollToIndex (causes lag)
+    if (clampedIndex !== currentIndex) {
       setCurrentIndex(clampedIndex);
     }
+    isDraggingRef.current = false;
   }, [currentIndex, mediaItems.length]);
 
   // CENTRALIZED STATE: Like handler - uses shared hook with animation support
@@ -2509,11 +2587,14 @@ const MediaSwiperScreen: React.FC = () => {
       }
       lastPreloadedIndexRef.current = currentIndex;
       
-      // Preload next 2 and previous 1 images
+      // INSTAGRAM-STYLE: Preload next 3 and previous 2 images for instant feel
+      // More aggressive preloading = smoother swiping
       const indicesToPreload = [
         currentIndex + 1,
         currentIndex + 2,
+        currentIndex + 3,
         currentIndex - 1,
+        currentIndex - 2,
       ].filter(i => i >= 0 && i < mediaItems.length);
 
       indicesToPreload.forEach(index => {
@@ -2528,23 +2609,15 @@ const MediaSwiperScreen: React.FC = () => {
           return;
         }
 
-        // Preload low quality first (fast, instant display when user swipes)
-        if (item.lowQualityPath) {
-          const lowQualityUrl = getLowQualityImageUrl(item.lowQualityPath);
-          if (lowQualityUrl) {
-            Image.prefetch(lowQualityUrl)
-              .then(() => {
-                if (__DEV__) {
-                  console.log(`📱 MediaSwiperScreen: Preloaded low quality for image ${index}`);
-                }
-              })
-              .catch((error) => {
-                console.error(`📱 MediaSwiperScreen: Failed to preload low quality for image ${index}:`, error);
-              });
-          }
-        }
-
-        // Preload full resolution after a short delay (prioritize current image)
+        // OPTIMIZATION: Preload full resolution ONLY (skip low quality)
+        // Rationale: 
+        // 1. Preloading happens in background - we have time to load full res
+        // 2. When user views preloaded image, it's already in cache (instant full res)
+        // 3. If not preloaded, progressive loading (low → high) provides instant feedback
+        // 4. Saves bandwidth: 1 request instead of 2 per preloaded image
+        const isAdjacent = Math.abs(index - currentIndex) === 1;
+        const delay = isAdjacent ? 0 : 200; // Adjacent = immediate, others = 200ms (was 300ms)
+        
         const timeoutId = setTimeout(() => {
           // Double-check index is still valid (user might have swiped away)
           if (index >= 0 && index < mediaItems.length && mediaItems[index]?.id === item.id) {
@@ -2553,15 +2626,17 @@ const MediaSwiperScreen: React.FC = () => {
               Image.prefetch(fullResUrl)
                 .then(() => {
                   if (__DEV__) {
-                    console.log(`📱 MediaSwiperScreen: Preloaded full resolution for image ${index}`);
+                    console.log(`📱 MediaSwiperScreen: Preloaded full resolution for image ${index} (skipped low quality)`);
                   }
+                  // Mark as cached for tracking
+                  addToFullResCache(item.id);
                 })
                 .catch((error) => {
                   console.error(`📱 MediaSwiperScreen: Failed to preload full resolution for image ${index}:`, error);
                 });
             }
           }
-        }, 500); // 500ms delay to prioritize current image loading
+        }, delay);
         
         preloadTimeoutsRef.current.push(timeoutId);
       });
@@ -2591,12 +2666,38 @@ const MediaSwiperScreen: React.FC = () => {
       // This prevents renderItem from recreating when currentMedia changes
       const isCurrentItem = item.id === currentMedia?.id;
       
+      // CRITICAL FIX: Ref callback to store ref in map for all images
+      // This ensures zoom works on all images, not just the first one
+      const handleImageRef = (ref: { zoomIn: () => void; zoomOut: () => void; isReady: boolean } | null) => {
+        if (ref) {
+          imageRefsMap.current.set(item.id, ref);
+          // CRITICAL FIX: Always check if this is current item using currentMedia (not captured isCurrentItem)
+          // This ensures ref is updated even if renderItem uses stale closure
+          const isCurrentlyActive = item.id === currentMedia?.id;
+          if (isCurrentlyActive) {
+            zoomableImageRef.current = ref;
+            if (__DEV__) {
+              console.log('📱 MediaSwiperScreen: Ref callback updated main ref for current image', { 
+                imageId: item.id 
+              });
+            }
+          }
+        } else {
+          // Component unmounted - remove from map
+          imageRefsMap.current.delete(item.id);
+          // If this was the current image, clear the main ref
+          if (item.id === currentMedia?.id) {
+            zoomableImageRef.current = null;
+          }
+        }
+      };
+      
       return (
         <View style={styles.page}>
           {item.type === 'image' ? (
             <View style={StyleSheet.absoluteFillObject}>
               <MemoizedZoomableImageViewer 
-                ref={isCurrentItem ? zoomableImageRef : null}
+                ref={handleImageRef}
                 mediaItem={item} 
                 onDoubleTap={handleDoubleTap} // DEPRECATED: Now handled internally for zoom
                 onLongPress={handleLongPress} // NEW: Long press for like
@@ -2649,36 +2750,89 @@ const MediaSwiperScreen: React.FC = () => {
       />
       <GestureDetector gesture={composedScreenGesture}>
         <Animated.View style={[styles.container, swipeDownStyle]}>
-          <FlatList
-            ref={flatListRef}
-            data={mediaItems}
-            renderItem={renderItem}
-            keyExtractor={keyExtractor}
-            horizontal
-            scrollEnabled={!isImageZoomed}
-            showsHorizontalScrollIndicator={false}
-            getItemLayout={getItemLayout}
-            initialScrollIndex={initialIndex}
-            onViewableItemsChanged={onViewableItemsChanged}
-            viewabilityConfig={viewabilityConfig}
-            onScroll={handleScroll}
-            onScrollBeginDrag={handleScrollBeginDrag}
-            onScrollEndDrag={handleScrollEndDrag}
-            onMomentumScrollEnd={handleMomentumScrollEnd}
-            scrollEventThrottle={16}
-            snapToInterval={SCREEN_WIDTH}
-            snapToAlignment="start"
-            disableIntervalMomentum={true}
-            onScrollToIndexFailed={(info) => {
-              setTimeout(() => {
-                flatListRef.current?.scrollToIndex({ index: info.index, animated: false });
-              }, 100);
-            }}
-            windowSize={3}
-            maxToRenderPerBatch={1}
-            initialNumToRender={1}
-            removeClippedSubviews={true}
-          />
+          {USE_CAROUSEL ? (
+            // INSTAGRAM-STYLE: Using react-native-reanimated-carousel for buttery smooth swiping
+            <Carousel
+              ref={carouselRef}
+              width={SCREEN_WIDTH}
+              height={SCREEN_HEIGHT}
+              data={mediaItems}
+              renderItem={({ item }) => {
+                // Carousel renderItem only provides item, not index
+                // We'll use the item's position in mediaItems array
+                const itemIndex = mediaItems.findIndex(m => m.id === item.id);
+                // Create a compatible renderItem format
+                const renderItemData = { item, index: itemIndex >= 0 ? itemIndex : 0 };
+                return renderItem(renderItemData);
+              }}
+              defaultIndex={initialIndex}
+              enabled={!isImageZoomed} // Disable when zoomed
+              loop={false}
+              // INSTAGRAM-STYLE: snapEnabled makes it feel smooth and responsive
+              snapEnabled={true}
+              // CRITICAL: Ultra-smooth spring animation (maximum fluidity)
+              // Lower stiffness = slower motion including stopping (gentler deceleration)
+              // Slightly higher damping = prevents excessive bounce while maintaining slow stop
+              withAnimation={{
+                type: 'spring',
+                config: {
+                  damping: 10, // Slightly increased to prevent excessive bounce (was 8)
+                  stiffness: 25, // Lower stiffness = slower stop, gentler motion (was 35 - slower stopping)
+                  mass: 0.5, // Very light mass = feather-like feel, extremely responsive
+                },
+              }}
+              // Note: Carousel handles snap threshold internally and is more responsive than FlatList
+              // It uses velocity-based detection automatically
+              // Performance optimizations
+              windowSize={3}
+              onSnapToItem={(index) => {
+                // Carousel automatically handles velocity-based snapping
+                // It's more responsive than FlatList by default
+                setCurrentIndex(index);
+              }}
+              // INSTAGRAM-STYLE: Carousel is more responsive by default
+              // It uses internal velocity detection, so light swipes work smoothly
+              style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT }}
+            />
+          ) : (
+            // INSTAGRAM-STYLE FlatList: Velocity-based smooth swiping
+            <FlatList
+              ref={flatListRef}
+              data={mediaItems}
+              renderItem={renderItem}
+              keyExtractor={keyExtractor}
+              horizontal
+              scrollEnabled={!isImageZoomed}
+              showsHorizontalScrollIndicator={false}
+              getItemLayout={getItemLayout}
+              initialScrollIndex={initialIndex}
+              onViewableItemsChanged={onViewableItemsChanged}
+              viewabilityConfig={viewabilityConfig}
+              onScroll={handleScroll}
+              onScrollBeginDrag={handleScrollBeginDrag}
+              onScrollEndDrag={handleScrollEndDrag}
+              onMomentumScrollEnd={handleMomentumScrollEnd}
+              scrollEventThrottle={16}
+              // REMOVED pagingEnabled - it forces 50% threshold which feels heavy
+              // Instead, we use custom velocity-based detection in handleScrollEndDrag
+              // CRITICAL: Ultra-smooth deceleration (maximum momentum)
+              decelerationRate={0.900} // Much slower deceleration = longer, smoother momentum (feels like gliding)
+              onScrollToIndexFailed={(info) => {
+                setTimeout(() => {
+                  flatListRef.current?.scrollToIndex({ index: info.index, animated: false });
+                }, 100);
+              }}
+              // Optimize rendering: render 2 items ahead/behind for instant feel
+              windowSize={5}
+              maxToRenderPerBatch={2}
+              initialNumToRender={2}
+              removeClippedSubviews={true}
+              // CRITICAL: maintainVisibleContentPosition prevents jump when items are added/removed
+              maintainVisibleContentPosition={{
+                minIndexForVisible: 0,
+              }}
+            />
+          )}
         </Animated.View>
       </GestureDetector>
 
@@ -2780,7 +2934,18 @@ const MediaSwiperScreen: React.FC = () => {
               onPress={() => {
                 const imageRef = zoomableImageRef.current;
                 if (!imageRef) {
-                  console.warn('🖼️ Image ref not available');
+                  // CRITICAL FIX: Try to get ref from map if main ref is null
+                  const refFromMap = currentMedia?.id ? imageRefsMap.current.get(currentMedia.id) : null;
+                  if (refFromMap) {
+                    zoomableImageRef.current = refFromMap;
+                    if (isImageZoomed) {
+                      refFromMap.zoomOut();
+                    } else {
+                      refFromMap.zoomIn();
+                    }
+                  } else {
+                    console.warn('🖼️ Image ref not available for zoom');
+                  }
                   return;
                 }
                 if (isImageZoomed) {
@@ -2874,8 +3039,9 @@ const styles = StyleSheet.create({
   image: {
     width: SCREEN_WIDTH,
     height: SCREEN_HEIGHT,
-    // PHASE 5: resizeMode="contain" will maintain aspect ratio and fit within bounds
-    // This ensures 100% screen width, proportional height
+    // EDGE-TO-EDGE FIX: resizeMode="cover" fills width and height, cropping top/bottom for tall images
+    // This ensures 100% screen width always, no horizontal gaps during swipe
+    // Matches Instagram/iOS Photos behavior - images always touch edge-to-edge
   },
   imageAbsolute: {
     position: 'absolute',
@@ -2885,25 +3051,14 @@ const styles = StyleSheet.create({
     bottom: 0,
     width: SCREEN_WIDTH,
     height: SCREEN_HEIGHT,
-    // PHASE 5: resizeMode="contain" will maintain aspect ratio and fit within bounds
+    // EDGE-TO-EDGE FIX: resizeMode="cover" fills width and height, cropping top/bottom for tall images
+    // This ensures 100% screen width always, no horizontal gaps during swipe
   },
   loadingContainer: {
     ...StyleSheet.absoluteFillObject,
     justifyContent: 'center',
     alignItems: 'center',
     backgroundColor: '#2A2A2A', // Dark gray background
-  },
-  skeletonContainer: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#1F1F1F', // Darker gray for skeleton
-    overflow: 'hidden',
-  },
-  shimmerBase: {
-    position: 'absolute',
-    width: SCREEN_WIDTH * 3,
-    height: '100%',
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    transform: [{ skewX: '-20deg' }],
   },
   errorContainer: {
     flex: 1,

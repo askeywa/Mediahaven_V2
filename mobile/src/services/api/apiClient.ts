@@ -49,6 +49,7 @@ const processQueue = (error: any = null, token: string | null = null) => {
 };
 
 // Request interceptor - Add auth token to requests
+// NOTE: Debug logging is already in existing interceptors below (lines 121-137 for request, response interceptor has logging too)
 apiClient.interceptors.request.use(
   async (config: InternalAxiosRequestConfig) => {
     const retryConfig = config as RetryableAxiosConfig;

@@ -1,5 +1,6 @@
 import redis, { redisUtils } from '../config/redis';
 import logger from '../utils/logger';
+import { __DEV__ } from '../utils/cacheHelper';
 
 /**
  * Cache Service for Folder Management
@@ -66,18 +67,22 @@ class CacheService {
 
   /**
    * Delete multiple keys by pattern
+   * CRITICAL FIX: Ensure all keys are deleted by collecting them first, then deleting
    */
   async delPattern(pattern: string): Promise<void> {
     try {
       const fullPattern = `${this.PREFIX}${pattern}`;
+      const keysToDelete: string[] = [];
+      
+      // Collect all matching keys first
       const stream = redis.scanStream({
         match: fullPattern,
         count: 100,
       });
 
-      stream.on('data', async (keys: string[]) => {
+      stream.on('data', (keys: string[]) => {
         if (keys.length > 0) {
-          await redis.del(...keys);
+          keysToDelete.push(...keys);
         }
       });
 
@@ -85,6 +90,20 @@ class CacheService {
         stream.on('end', resolve);
         stream.on('error', reject);
       });
+
+      // Delete all collected keys in batches
+      if (keysToDelete.length > 0) {
+        // Delete in batches of 100 to avoid overwhelming Redis
+        const batchSize = 100;
+        for (let i = 0; i < keysToDelete.length; i += batchSize) {
+          const batch = keysToDelete.slice(i, i + batchSize);
+          await redis.del(...batch);
+        }
+        
+        if (__DEV__) {
+          logger.debug(`🗑️ Deleted ${keysToDelete.length} cache keys matching pattern: ${fullPattern}`);
+        }
+      }
     } catch (error) {
       logger.error('Cache delete pattern error:', { pattern, error });
     }

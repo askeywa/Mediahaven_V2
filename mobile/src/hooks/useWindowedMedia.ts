@@ -70,35 +70,29 @@ export function useWindowedMedia(options: UseWindowedMediaOptions) {
         // Add new items to the end
         const newItems = [...prev.items, ...response.media];
         
-        // If window exceeds size, remove oldest items
-        let windowStart = prev.windowStart;
+        // CRITICAL FIX: Disable windowing that removes items from start
+        // Removing items from start causes FlatList scroll position to jump
+        // Modern devices can handle 1000+ items, so no need for aggressive windowing
+        // Keep all loaded items - windowSize is now just a soft limit for future optimization
+        
+        let windowStart = 0; // Always start from 0 - don't remove items
         let windowEnd = newItems.length;
         
-        if (newItems.length > windowSize) {
-          // Remove items from the start
-          const itemsToRemove = newItems.length - windowSize;
-          windowStart += itemsToRemove;
-          
-          // Remove oldest pages from loadedPagesRef
-          const pagesToRemove: number[] = [];
-          let itemsRemoved = 0;
-          
-          for (const [page, items] of Array.from(loadedPagesRef.current.entries()).sort(
-            (a, b) => a[0] - b[0]
-          )) {
-            if (itemsRemoved + items.length <= itemsToRemove) {
-              pagesToRemove.push(page);
-              itemsRemoved += items.length;
-            } else {
-              break;
-            }
-          }
-          
-          pagesToRemove.forEach((page) => loadedPagesRef.current.delete(page));
+        // DEBUG: Log when we would have removed items (but now don't)
+        if (__DEV__ && newItems.length > windowSize) {
+          console.log('⚠️ useWindowedMedia: Would remove items but keeping all', {
+            currentItems: newItems.length,
+            windowSize,
+            currentPage: pageNum,
+            note: 'Windowing disabled to prevent scroll jumps',
+          });
         }
 
+        // Store all pages for now (don't remove from loadedPagesRef)
+        // This prevents scroll position jumps while still tracking loaded pages
+
         return {
-          items: newItems.slice(windowStart),
+          items: newItems, // CRITICAL FIX: Return all items, don't slice from start
           totalPages: response.pagination.totalPages,
           currentPage: pageNum,
           hasMore: response.pagination.page < response.pagination.totalPages,

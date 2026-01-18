@@ -6,9 +6,11 @@ import * as categoryModel from '../models/category.model';
 import * as tagModel from '../models/tag.model';
 import imageService from '../services/image.service';
 import videoService from '../services/video.service';
+import * as accessCheckService from '../services/accessCheck.service';
 import logger from '../utils/logger';
 import config from '../config/environment';
 import pool from '../config/database';
+import { __DEV__ } from '../utils/cacheHelper';
 
 // Initialize services
 export async function initializeMediaServices(): Promise<void> {
@@ -259,9 +261,30 @@ export async function getAllMedia(req: Request, res: Response): Promise<void> {
     if (categoryId) filters.categoryId = categoryId as string;
     if (tagId) filters.tagId = tagId as string;
     if (search) filters.search = search as string;
+    // Folder filters
+    if (req.query.folderId) filters.folderId = req.query.folderId as string;
+    if (req.query.excludeInFolders === 'true') filters.excludeInFolders = true;
 
     // CRITICAL FIX: Pass userId to include user's like status in response
     const userId = req.user?.id; // undefined if not authenticated
+    
+    // Check if user is admin (admin sees all media)
+    // CRITICAL FIX: Only check userType === 'admin', not role property
+    // Regular users might have role property, which would incorrectly grant admin access
+    const isAdmin = (req as any).user?.userType === 'admin';
+
+    // DEBUG: Log before database query
+    if (__DEV__) {
+      logger.debug('🔍 getAllMedia: Before query', {
+        filters,
+        limitNum,
+        offset,
+        sortBy,
+        sortOrder,
+        userId: userId || 'unauthenticated',
+        isAdmin,
+      });
+    }
 
     const { media, total } = await mediaModel.findAllMedia(
       filters,
@@ -272,15 +295,61 @@ export async function getAllMedia(req: Request, res: Response): Promise<void> {
       userId // Pass userId to include like status
     );
 
+    // DEBUG: Log after database query (before access filtering)
+    if (__DEV__) {
+      logger.debug('📊 getAllMedia: After query (before access filter)', {
+        mediaCount: media.length,
+        total,
+        firstItem: media[0] ? { id: media[0].id, title: media[0].title } : null,
+      });
+    }
+
+    // Filter media by access (if user is authenticated and not admin)
+    let filteredMedia = media;
+    let filteredTotal = total;
+    
+    if (userId && !isAdmin) {
+      filteredMedia = await accessCheckService.filterMediaByAccess(userId, media, isAdmin);
+      // For non-admin users, we can't easily get the total after access filtering
+      // So we use the filtered count as an approximation
+      // In a production system, you'd want to recalculate the total with access filters
+      filteredTotal = filteredMedia.length === media.length ? total : filteredMedia.length;
+    } else if (!userId) {
+      // CRITICAL FIX: Unauthenticated users can only see public media
+      // Filter out restricted media to prevent security leak
+      // Pass empty string as userId to trigger unauthenticated user logic
+      
+      // DEBUG: Log before access filtering
+      if (__DEV__) {
+        logger.debug('🔒 getAllMedia: Before access filter (unauthenticated)', {
+          mediaCount: media.length,
+          total,
+        });
+      }
+      
+      filteredMedia = await accessCheckService.filterMediaByAccess('', media, false);
+      filteredTotal = filteredMedia.length === media.length ? total : filteredMedia.length;
+      
+      // DEBUG: Log after access filtering
+      if (__DEV__) {
+        logger.debug('🔒 getAllMedia: After access filter (unauthenticated)', {
+          originalCount: media.length,
+          filteredCount: filteredMedia.length,
+          filteredTotal,
+        });
+      }
+    }
+    // For admin users, use the database total directly
+
     res.json({
       success: true,
       data: {
-        media,
+        media: filteredMedia,
         pagination: {
           page: pageNum,
           limit: limitNum,
-          total,
-          totalPages: Math.ceil(total / limitNum),
+          total: filteredTotal, // Use the correct total from database (or filtered total for non-admin)
+          totalPages: Math.ceil(filteredTotal / limitNum),
         },
       },
     });
@@ -294,6 +363,7 @@ export async function getAllMedia(req: Request, res: Response): Promise<void> {
 }
 
 // Get single media by ID
+// Note: Access check is handled by requireMediaAccess middleware
 export async function getMediaById(req: Request, res: Response): Promise<void> {
   try {
     const { id } = req.params;
@@ -431,6 +501,7 @@ export async function deleteMedia(req: Request, res: Response): Promise<void> {
 }
 
 // Serve media file (with access control)
+// Note: Access check is handled by requireMediaAccess middleware
 export async function serveMedia(req: Request, res: Response): Promise<void> {
   try {
     const { id } = req.params;
@@ -445,8 +516,8 @@ export async function serveMedia(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    // For premium content, check user subscription
-    // TODO: Implement subscription check when user auth is integrated
+    // Access control is handled by requireMediaAccess middleware
+    // If we reach here, user has access
 
     const filePath = path.join(config.upload.uploadPath, media.fullResPath);
 

@@ -300,6 +300,9 @@ export async function getLikedMedia(req: Request, res: Response): Promise<void> 
     }, 30000); // 30 second timeout
 
     try {
+      // CRITICAL FIX: Ignore cache-busting parameter (_t) if present
+      // It's used by frontend to prevent caching but doesn't affect backend logic
+      
       // Call model function
       const result = await reactionModel.getUserLikedMedia(userId, {
         page,

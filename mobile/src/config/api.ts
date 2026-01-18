@@ -70,6 +70,18 @@ export const API_ENDPOINTS = {
     USER: (mediaId: string) => `/reactions/${mediaId}/user`,
     LIKED_MEDIA: '/reactions/liked-media',
   },
+  // Folders
+  FOLDERS: {
+    LIST: '/folders',
+    CREATE: '/folders',
+    DETAIL: (id: string) => `/folders/${id}`,
+    UPDATE: (id: string) => `/folders/${id}`,
+    DELETE: (id: string) => `/folders/${id}`,
+    MEDIA: (id: string) => `/folders/${id}/media`,
+    MOVE: '/folders/move',
+    COPY: '/folders/copy',
+    REMOVE: '/folders/remove',
+  },
   // Health
   HEALTH: {
     CHECK: '/health',

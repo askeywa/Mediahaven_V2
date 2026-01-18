@@ -5,10 +5,27 @@ export const mediaService = {
   /**
    * Get all media items
    */
-  getAll: async (params?: { limit?: number; offset?: number }): Promise<{ success: boolean; data: { media: MediaContent[]; total: number } }> => {
+  getAll: async (params?: { 
+    limit?: number; 
+    offset?: number;
+    page?: number;
+    type?: string;
+    search?: string;
+    processingStatus?: string;
+    isPremium?: boolean;
+    sortBy?: string;
+    sortOrder?: 'ASC' | 'DESC';
+  }): Promise<{ success: boolean; data: { media: MediaContent[]; total: number } }> => {
+    // Convert page/limit to offset if page is provided
+    const apiParams: any = { ...params };
+    if (params?.page && params?.limit) {
+      apiParams.offset = (params.page - 1) * params.limit;
+      delete apiParams.page;
+    }
+    
     const response = await api.get<{ success: boolean; data: { media: MediaContent[]; pagination: { total: number } } }>(
       '/media',
-      { params }
+      { params: apiParams }
     );
     // Transform backend response to match expected format
     return {

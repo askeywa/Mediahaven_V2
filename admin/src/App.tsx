@@ -9,6 +9,7 @@ import Dashboard from './pages/Dashboard';
 import FileExplorer from './pages/FileExplorer';
 import MediaManagement from './pages/MediaManagement';
 import UserManagement from './pages/UserManagement';
+import GroupManagement from './pages/GroupManagement';
 import CategoryManagement from './pages/CategoryManagement';
 import TagManagement from './pages/TagManagement';
 import Analytics from './pages/Analytics';
@@ -72,6 +73,16 @@ function App() {
                 <ProtectedRoute>
                   <Layout>
                     <UserManagement />
+                  </Layout>
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/groups"
+              element={
+                <ProtectedRoute>
+                  <Layout>
+                    <GroupManagement />
                   </Layout>
                 </ProtectedRoute>
               }

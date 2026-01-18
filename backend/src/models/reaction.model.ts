@@ -1,7 +1,6 @@
 import pool from '../config/database';
 import logger from '../utils/logger';
-import { getCached, generateCacheKey, invalidateKeys, CACHE_TTL, __DEV__ } from '../utils/cacheHelper';
-import { cacheService } from '../services/cache.service';
+import { getCached, generateCacheKey, invalidateKeys, invalidatePattern, clearPendingRequests, CACHE_TTL, __DEV__ } from '../utils/cacheHelper';
 
 export interface Reaction {
   id: string;
@@ -54,16 +53,51 @@ async function invalidateReactionCache(userId: string, mediaId: string): Promise
   await invalidateKeys(keysToInvalidate);
   
   // 3. Invalidate user's liked media list (all pages)
-  const likedListPattern = `mediahaven:reactions:liked:user:${sanitizedUserId}:*`;
-  await cacheService.delPattern(likedListPattern);
+  // CRITICAL FIX: The cache key format from generateCacheKey is:
+  // mediahaven:reactions:liked:user_${sanitizedUserId}:page_1:limit_20:sort_created_at_DESC:v1
+  // Note: sanitizeCacheKeyPart replaces ':' with '_' in each part, but the parts are joined with ':'
+  // So user:123 becomes user_123 in the cache key part
+  // Pattern should match: reactions:liked:user_${sanitizedUserId}:*
+  // invalidatePattern will add the 'mediahaven:' prefix automatically
+  const likedListPattern = `reactions:liked:user_${sanitizedUserId}:*`;
+  
+  if (__DEV__) {
+    logger.debug(`🗑️ Invalidating liked media cache with pattern: ${likedListPattern}`);
+    logger.debug(`🗑️ Full pattern will be: mediahaven:${likedListPattern}`);
+    logger.debug(`🗑️ Sanitized userId: ${sanitizedUserId}, Original userId: ${userId}`);
+  }
+  
+  // CRITICAL FIX: Invalidate liked media cache - this is the key fix
+  // Try multiple patterns to ensure we catch all variations
+  const invalidationPromises = [
+    invalidatePattern(likedListPattern),
+  ];
+  
+  // Also try invalidating with the original userId format (in case sanitization differs)
+  // Only if userId doesn't contain special characters that would break the pattern
+  if (!userId.match(/[*?\[\]]/)) {
+    invalidationPromises.push(
+      invalidatePattern(`reactions:liked:user:${userId}:*`).catch(() => {
+        // This might fail, that's OK - we have the sanitized pattern as backup
+        if (__DEV__) {
+          logger.debug(`Pattern with original userId failed (non-critical)`);
+        }
+      })
+    );
+  }
+  
+  await Promise.all(invalidationPromises);
+  
+  // CRITICAL FIX: Clear any pending requests for this user's liked media
+  // This prevents stale data from pending requests being returned
+  clearPendingRequests(`reactions:liked:user_${sanitizedUserId}`);
   
   // CRITICAL FIX #19: Invalidate media list cache (all pages, all users)
   // When reaction changes, all users should see updated like count
-  const mediaListPattern = `mediahaven:media:list:*`;
-  await cacheService.delPattern(mediaListPattern);
+  await invalidatePattern('media:list:*');
   
   if (__DEV__) {
-    logger.debug(`🗑️ Invalidated reaction cache for user ${userId}, media ${mediaId}`);
+    logger.debug(`✅ Invalidated reaction cache for user ${userId}, media ${mediaId}`);
   }
 }
 
@@ -110,10 +144,17 @@ export async function setReaction(
         logger.info(`✅ Reaction removed: user ${userId} -> media ${mediaId}`);
         
         // 🚀 CACHE INVALIDATION: Clear stale cache AFTER successful DB commit
-        // Using Promise.allSettled to ensure non-blocking (never fails the response)
-        invalidateReactionCache(userId, mediaId).catch((err) => {
-          logger.warn('Cache invalidation failed (non-critical):', err);
-        });
+        // CRITICAL FIX: Await cache invalidation to ensure it completes before response
+        // This ensures the cache is cleared before the next request
+        try {
+          await invalidateReactionCache(userId, mediaId);
+          if (__DEV__) {
+            logger.debug(`✅ Cache invalidated for removed reaction: user ${userId}, media ${mediaId}`);
+          }
+        } catch (cacheError) {
+          // Log but don't fail the operation - cache will expire naturally
+          logger.warn('Cache invalidation failed (non-critical):', cacheError);
+        }
         
         // CRITICAL FIX: Return result instead of throwing
         return { reaction: null, action: 'removed' };
@@ -146,9 +187,15 @@ export async function setReaction(
         logger.info(`✅ Reaction updated: user ${userId} -> media ${mediaId} -> ${reactionType}`);
         
         // 🚀 CACHE INVALIDATION: Clear stale cache AFTER successful DB commit
-        invalidateReactionCache(userId, mediaId).catch((err) => {
-          logger.warn('Cache invalidation failed (non-critical):', err);
-        });
+        // CRITICAL FIX: Await cache invalidation to ensure it completes
+        try {
+          await invalidateReactionCache(userId, mediaId);
+          if (__DEV__) {
+            logger.debug(`✅ Cache invalidated for updated reaction: user ${userId}, media ${mediaId}`);
+          }
+        } catch (cacheError) {
+          logger.warn('Cache invalidation failed (non-critical):', cacheError);
+        }
         
         return { reaction: transformReactionRow(result.rows[0]), action: 'updated' };
       }
@@ -178,9 +225,15 @@ export async function setReaction(
       logger.info(`✅ Reaction created: user ${userId} -> media ${mediaId} -> ${reactionType}`);
       
       // 🚀 CACHE INVALIDATION: Clear stale cache AFTER successful DB commit
-      invalidateReactionCache(userId, mediaId).catch((err) => {
-        logger.warn('Cache invalidation failed (non-critical):', err);
-      });
+      // CRITICAL FIX: Await cache invalidation to ensure it completes
+      try {
+        await invalidateReactionCache(userId, mediaId);
+        if (__DEV__) {
+          logger.debug(`✅ Cache invalidated for created reaction: user ${userId}, media ${mediaId}`);
+        }
+      } catch (cacheError) {
+        logger.warn('Cache invalidation failed (non-critical):', cacheError);
+      }
       
       return { reaction: transformReactionRow(result.rows[0]), action: 'created' };
     }
@@ -320,6 +373,20 @@ export async function getUserLikedMedia(
     `sort:${options.sortBy || 'created_at'}:${options.sortOrder || 'DESC'}`
   ]);
   
+  if (__DEV__) {
+    logger.debug(`getUserLikedMedia: Cache key: ${cacheKey}`);
+  }
+  
+  // CRITICAL FIX: Import pendingRequests to clear stale pending requests
+  // This ensures we don't return stale cached data from pending requests
+  const cacheHelper = require('../utils/cacheHelper');
+  if (cacheHelper.pendingRequests && cacheHelper.pendingRequests.has(cacheKey)) {
+    if (__DEV__) {
+      logger.debug(`getUserLikedMedia: Clearing pending request for cache key: ${cacheKey}`);
+    }
+    cacheHelper.pendingRequests.delete(cacheKey);
+  }
+  
   return getCached(
     cacheKey,
     async () => {
@@ -354,13 +421,20 @@ export async function getUserLikedMedia(
     const offset = (page - 1) * limit;
 
     // CRITICAL: Whitelist sortBy to prevent SQL injection
-    const allowedSortFields = ['created_at', 'updated_at', 'upload_date', 'title'];
-    let sortBy = 'created_at'; // Default
+    // Note: Some fields are from user_reactions (ur) table, others from media_content (m) table
+    const allowedSortFields = {
+      'created_at': 'ur.created_at', // When user liked it
+      'updated_at': 'ur.updated_at', // When user reaction was updated
+      'upload_date': 'm.created_at', // When media was uploaded
+      'title': 'm.title', // Media title
+    };
+    
+    let sortBy = 'ur.created_at'; // Default: sort by when user liked it
     
     if (options.sortBy && typeof options.sortBy === 'string') {
       const sanitizedSort = options.sortBy.toLowerCase().trim();
-      if (allowedSortFields.includes(sanitizedSort)) {
-        sortBy = sanitizedSort;
+      if (allowedSortFields[sanitizedSort as keyof typeof allowedSortFields]) {
+        sortBy = allowedSortFields[sanitizedSort as keyof typeof allowedSortFields];
       } else {
         logger.warn('getUserLikedMedia: Invalid sortBy field, using default', {
           requested: options.sortBy,
@@ -462,11 +536,43 @@ export async function getUserLikedMedia(
         AND ur.reaction_type = 'like'
         AND m.id IS NOT NULL
         AND m.full_res_path IS NOT NULL
-      ORDER BY ur.${sortBy} ${sortOrder}
+      ORDER BY ${sortBy} ${sortOrder}
       LIMIT $2 OFFSET $3
     `;
+    
+    // CRITICAL FIX: Log query for debugging
+    if (__DEV__) {
+      logger.debug(`getUserLikedMedia query:`, {
+        userId,
+        limit,
+        offset,
+        sortBy,
+        sortOrder,
+        query: query.substring(0, 200) + '...',
+      });
+    }
 
     const result = await client.query(query, [userId, limit, offset]);
+    
+    // CRITICAL FIX: Log result count for debugging
+    if (__DEV__) {
+      logger.debug(`getUserLikedMedia result:`, {
+        userId,
+        rowCount: result.rows.length,
+        mediaIds: result.rows.map((r: any) => r.id).slice(0, 5), // First 5 IDs
+        query: `SELECT COUNT(*) FROM user_reactions WHERE user_id = $1 AND reaction_type = 'like'`,
+      });
+      
+      // Verify each result actually has a like relationship
+      const verificationQuery = await client.query(
+        `SELECT media_id FROM user_reactions WHERE user_id = $1 AND reaction_type = 'like' AND media_id = ANY($2::uuid[])`,
+        [userId, result.rows.map((r: any) => r.id)]
+      );
+      logger.debug(`getUserLikedMedia verification:`, {
+        verifiedCount: verificationQuery.rows.length,
+        expectedCount: result.rows.length,
+      });
+    }
 
     await client.query('COMMIT');
 

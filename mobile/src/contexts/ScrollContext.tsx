@@ -5,7 +5,7 @@
  * Allows MediaCard components to adapt loading behavior based on scroll speed
  */
 
-import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo, ReactNode } from 'react';
 import { ScrollMetrics } from '../utils/galleryPerformance';
 
 interface ScrollContextValue {
@@ -32,14 +32,15 @@ export const ScrollProvider: React.FC<ScrollProviderProps> = ({ children }) => {
     setScrollMetrics(metrics);
   }, []);
 
+  // Memoize context value to prevent unnecessary re-renders
+  const contextValue = useMemo(() => ({
+    scrollMetrics,
+    updateScrollMetrics,
+    isFastScrolling: scrollMetrics.isFastScrolling,
+  }), [scrollMetrics, updateScrollMetrics]);
+
   return (
-    <ScrollContext.Provider
-      value={{
-        scrollMetrics,
-        updateScrollMetrics,
-        isFastScrolling: scrollMetrics.isFastScrolling,
-      }}
-    >
+    <ScrollContext.Provider value={contextValue}>
       {children}
     </ScrollContext.Provider>
   );

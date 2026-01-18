@@ -74,7 +74,7 @@ const MediaCard: React.FC<MediaCardProps> = ({ media, onPress, isVisible = true,
   const { isFastScrolling } = useScrollContext();
   
   // CENTRALIZED STATE: Use shared hook for like functionality
-  const { isLiked: displayIsLiked, likeCount: displayLikeCount, isLoading: isLiking, handleLike } = useMediaLike({
+  const { isLiked: displayIsLiked, likeCount: displayLikeCount, handleLike } = useMediaLike({
     media,
     initialLikeCount: media.likeCount,
     onLikeUpdate,

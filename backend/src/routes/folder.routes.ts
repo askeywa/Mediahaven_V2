@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { folderService } from '../services/folder.service';
 import { mediaBulkService } from '../services/media-bulk.service';
+import * as folderAccessController from '../controllers/folderAccess.controller';
 import { authorizeAdmin } from '../middleware/auth.middleware';
 import { requirePermission } from '../middleware/rbac.middleware';
 import { folderOperationsLimiter } from '../middleware/security.middleware';
@@ -20,7 +21,11 @@ const handleValidationErrors = (req: Request, res: Response, next: NextFunction)
     res.status(400).json({
       success: false,
       error: 'Validation failed',
-      details: errors.array(),
+      details: errors.array().map(err => ({
+        param: err.type === 'field' ? err.path : err.type === 'alternative' ? 'alternative' : 'unknown',
+        msg: err.msg,
+        value: err.type === 'field' ? err.value : undefined,
+      })),
     });
     return;
   }
@@ -34,6 +39,13 @@ const handleValidationErrors = (req: Request, res: Response, next: NextFunction)
 /**
  * GET /api/v1/admin/folders
  * Get folder tree
+ * 
+ * ⚠️ FUTURE DEVELOPMENT NOTE:
+ * If adding public folder listing endpoints (e.g., GET /api/v1/folders),
+ * you MUST implement access filtering using:
+ * - accessCheckService.filterFoldersByAccess() for list endpoints
+ * - accessCheckService.checkFolderAccess() for individual folder queries
+ * - Never rely on frontend filtering alone
  */
 router.get(
   '/',
@@ -117,7 +129,12 @@ router.post(
       return uuidRegex.test(value);
     }).withMessage('parentId must be a valid UUID or empty'),
     body('visibility').optional().isIn(['public', 'premium', 'hidden', 'restricted']),
-    body('allowedUserTiers').optional().isArray(),
+    body('allowedUserTiers').optional().custom((value) => {
+      if (value === null || value === undefined) {
+        return true; // Allow null/undefined
+      }
+      return Array.isArray(value); // Must be array if provided
+    }).withMessage('allowedUserTiers must be an array'),
     body('color').optional().matches(/^#[0-9A-Fa-f]{6}$/),
   ],
   handleValidationErrors,
@@ -161,7 +178,12 @@ router.put(
       return uuidRegex.test(value);
     }).withMessage('parentId must be a valid UUID or empty'),
     body('visibility').optional().isIn(['public', 'premium', 'hidden', 'restricted', 'archived']),
-    body('allowedUserTiers').optional().isArray(),
+    body('allowedUserTiers').optional().custom((value) => {
+      if (value === null || value === undefined) {
+        return true; // Allow null/undefined
+      }
+      return Array.isArray(value); // Must be array if provided
+    }).withMessage('allowedUserTiers must be an array'),
     body('color').optional().custom((value) => {
       if (value === null || value === undefined || value === '') {
         return true; // Allow null/empty
@@ -169,10 +191,28 @@ router.put(
       // If provided, must match hex color pattern
       return /^#[0-9A-Fa-f]{6}$/.test(value);
     }).withMessage('Color must be a valid hex color (e.g., #FF0000) or empty'),
-    body('defaultSortField').optional().isString(),
+    body('defaultSortField').optional().custom((value) => {
+      if (value === null || value === undefined || value === '') {
+        return true; // Allow null/empty
+      }
+      return typeof value === 'string'; // Must be string if provided
+    }).withMessage('defaultSortField must be a string'),
     body('defaultSortDirection').optional().isIn(['ASC', 'DESC']),
-    body('scheduledVisibleAt').optional().isISO8601().toDate(),
-    body('scheduledHiddenAt').optional().isISO8601().toDate(),
+    body('scheduledVisibleAt').optional().custom((value) => {
+      if (value === null || value === undefined || value === '') {
+        return true; // Allow null/empty
+      }
+      // If provided, must be valid ISO8601 date string
+      return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z?$/.test(value) || !isNaN(Date.parse(value));
+    }).withMessage('scheduledVisibleAt must be a valid ISO8601 date string'),
+    body('scheduledHiddenAt').optional().custom((value) => {
+      if (value === null || value === undefined || value === '') {
+        return true; // Allow null/empty
+      }
+      // If provided, must be valid ISO8601 date string
+      return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z?$/.test(value) || !isNaN(Date.parse(value));
+    }).withMessage('scheduledHiddenAt must be a valid ISO8601 date string'),
+    body('inheritPermissions').optional().isBoolean(),
   ],
   handleValidationErrors,
   async (req: Request, res: Response) => {
@@ -485,6 +525,40 @@ router.get(
       return;
     }
   }
+);
+
+/**
+ * GET /api/v1/admin/folders/:id/access
+ * Get folder access permissions
+ */
+router.get(
+  '/:id/access',
+  requirePermission('folder:read'),
+  [param('id').isUUID()],
+  handleValidationErrors,
+  folderAccessController.getFolderAccess
+);
+
+/**
+ * PUT /api/v1/admin/folders/:id/access
+ * Update folder access permissions
+ */
+router.put(
+  '/:id/access',
+  requirePermission('folder:update'),
+  [
+    param('id').isUUID(),
+    body('allowedUserIds').isArray().withMessage('allowedUserIds must be an array'),
+    body('allowedUserIds.*').optional().isUUID().withMessage('All user IDs must be valid UUIDs'),
+    body('allowedGroupIds').isArray().withMessage('allowedGroupIds must be an array'),
+    body('allowedGroupIds.*').optional().isUUID().withMessage('All group IDs must be valid UUIDs'),
+    body('blockedUserIds').isArray().withMessage('blockedUserIds must be an array'),
+    body('blockedUserIds.*').optional().isUUID().withMessage('All user IDs must be valid UUIDs'),
+    body('blockedGroupIds').isArray().withMessage('blockedGroupIds must be an array'),
+    body('blockedGroupIds.*').optional().isUUID().withMessage('All group IDs must be valid UUIDs'),
+  ],
+  folderAccessController.handleValidationErrors,
+  folderAccessController.updateFolderAccess
 );
 
 export default router;

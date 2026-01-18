@@ -38,7 +38,9 @@ export interface User {
   fullName: string;
   subscriptionPlan: 'free' | 'paid';
   isActive: boolean;
+  lastLogin?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface DashboardStats {
@@ -48,3 +50,29 @@ export interface DashboardStats {
   totalLikes: number;
 }
 
+export interface UserGroup {
+  id: string;
+  name: string;
+  description?: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  memberCount?: number;
+  members?: Array<{
+    id: string;
+    email: string;
+    fullName: string;
+    subscriptionPlan: 'free' | 'paid';
+    isActive: boolean;
+  }>;
+}
+
+export interface CreateGroupData {
+  name: string;
+  description?: string;
+}
+
+export interface UpdateGroupData {
+  name?: string;
+  description?: string;
+}

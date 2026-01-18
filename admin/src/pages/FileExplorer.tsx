@@ -610,9 +610,11 @@ const FileExplorer: React.FC = () => {
               open={showProperties}
               folder={currentFolder}
               onClose={() => setShowProperties(false)}
-              onSave={() => {
+              onSave={async () => {
+                // Invalidate and refetch folder tree to get updated visibility
+                await queryClient.invalidateQueries({ queryKey: ['folderTree'] });
+                await queryClient.invalidateQueries({ queryKey: ['folder', selectedFolderId] });
                 refetchFolders();
-                queryClient.invalidateQueries({ queryKey: ['folder', selectedFolderId] });
               }}
             />
           )}

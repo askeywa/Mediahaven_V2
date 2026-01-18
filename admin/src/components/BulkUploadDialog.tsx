@@ -117,7 +117,26 @@ const BulkUploadDialog: React.FC<BulkUploadDialogProps> = ({
       }
     } catch (error: any) {
       console.error('Upload error:', error);
-      const errorMessage = error.response?.data?.error || error.response?.data?.message || error.message || 'Upload failed';
+      
+      let errorMessage = 'Upload failed';
+      
+      // Handle specific error types
+      if (error.code === 'ECONNABORTED' || error.message?.includes('timeout')) {
+        errorMessage = 'Upload timed out. The files may be too large or too many. Please try uploading fewer files at once or check your internet connection.';
+      } else if (error.code === 'ERR_CONNECTION_RESET' || error.code === 'ECONNRESET') {
+        errorMessage = 'Connection was reset by the server. This may happen with large uploads. Please try uploading fewer files at once (max 50 files recommended).';
+      } else if (error.code === 'ERR_NETWORK') {
+        errorMessage = 'Network error. Please check your internet connection and try again.';
+      } else if (error.response?.status === 413) {
+        errorMessage = 'File size too large. Please ensure each file is under the maximum size limit.';
+      } else if (error.response?.status === 400) {
+        errorMessage = error.response?.data?.error || error.response?.data?.message || 'Invalid request. Please check your files and try again.';
+      } else if (error.response?.status === 500) {
+        errorMessage = error.response?.data?.error || error.response?.data?.message || 'Server error. Please try again later.';
+      } else {
+        errorMessage = error.response?.data?.error || error.response?.data?.message || error.message || 'Upload failed. Please try again.';
+      }
+      
       setUploadResult({
         success: false,
         error: errorMessage,
@@ -190,7 +209,7 @@ const BulkUploadDialog: React.FC<BulkUploadDialogProps> = ({
             Drop files here or click to browse
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Supports images and videos (max 100 files, 500MB per file)
+            Supports images and videos (max 100 files, 500MB per file). For best results, upload 50 files or fewer at once.
           </Typography>
         </Box>
 

@@ -27,6 +27,7 @@ import commentRoutes from './routes/comment.routes';
 import collectionRoutes from './routes/collection.routes';
 import userRoutes from './routes/user.routes';
 import folderRoutes from './routes/folder.routes';
+import userFolderRoutes from './routes/user-folder.routes';
 import mediaBulkRoutes from './routes/media-bulk.routes';
 import analyticsRoutes from './routes/analytics.routes';
 import shareLinkRoutes from './routes/share-link.routes';
@@ -67,34 +68,28 @@ app.use(helmet({
   crossOriginResourcePolicy: { policy: "cross-origin" }, // Allow cross-origin resources
 }));
 
-// CORS configuration - must be before static file serving
+// Optimized CORS configuration - pre-compile regex patterns for performance
+const developmentOrigins = /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2[0-9]|3[0-1])\.\d+\.\d+)/;
+
 const corsOptions = {
   origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
     // Allow requests with no origin (like mobile apps or curl requests)
     if (!origin) return callback(null, true);
-    
-    // In development, allow all localhost and local network origins
-    if (config.nodeEnv === 'development') {
-      if (
-        origin.includes('localhost') || 
-        origin.includes('127.0.0.1') ||
-        origin.match(/^https?:\/\/192\.168\.\d+\.\d+/) || // 192.168.x.x
-        origin.match(/^https?:\/\/10\.\d+\.\d+\.\d+/) || // 10.x.x.x
-        origin.match(/^https?:\/\/172\.(1[6-9]|2[0-9]|3[0-1])\.\d+\.\d+/) // 172.16-31.x.x
-      ) {
-        return callback(null, true);
-      }
+
+    // In development, allow all localhost and local network origins (pre-compiled regex)
+    if (config.nodeEnv === 'development' && developmentOrigins.test(origin)) {
+      return callback(null, true);
     }
-    
+
     // Check configured origins
     if (config.cors.origin === '*') {
       return callback(null, true);
     }
-    
+
     if (typeof config.cors.origin === 'string' && config.cors.origin.includes(origin)) {
       return callback(null, true);
     }
-    
+
     callback(new Error('Not allowed by CORS'));
   },
   credentials: config.cors.credentials,
@@ -108,6 +103,19 @@ app.use(cors(corsOptions));
 app.use(compression());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Set timeout for all requests (especially important for large file uploads)
+app.use((req, res, next) => {
+  // Set a longer timeout for bulk upload requests
+  if (req.path.includes('bulk-upload')) {
+    req.setTimeout(600000); // 10 minutes for bulk uploads
+    res.setTimeout(600000);
+  } else {
+    req.setTimeout(300000); // 5 minutes for other requests
+    res.setTimeout(300000);
+  }
+  next();
+});
 
 // HTTP request logger
 app.use(morgan('combined', {
@@ -191,6 +199,7 @@ app.use(`/api/${config.apiVersion}/reactions`, reactionRoutes);
 app.use(`/api/${config.apiVersion}/comments`, commentRoutes);
 app.use(`/api/${config.apiVersion}/collections`, collectionRoutes);
 app.use(`/api/${config.apiVersion}/user`, userRoutes);
+app.use(`/api/${config.apiVersion}/folders`, userFolderRoutes);
 app.use(`/api/${config.apiVersion}/admin`, adminRoutes);
 app.use(`/api/${config.apiVersion}/admin/folders`, folderRoutes);
 app.use(`/api/${config.apiVersion}/admin/media`, mediaBulkRoutes);

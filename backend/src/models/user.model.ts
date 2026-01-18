@@ -162,7 +162,7 @@ export const deleteUser = async (id: string): Promise<boolean> => {
 };
 
 /**
- * Get all users with pagination
+ * Get all users with pagination, filtering, and sorting
  */
 export const getAllUsers = async (
   page: number = 1,
@@ -171,14 +171,34 @@ export const getAllUsers = async (
     subscriptionPlan?: 'free' | 'paid';
     isActive?: boolean;
     search?: string;
-  }
+  },
+  sortBy: string = 'created_at',
+  sortOrder: 'ASC' | 'DESC' = 'DESC'
 ): Promise<{ users: User[]; total: number; page: number; totalPages: number }> => {
   const offset = (page - 1) * limit;
   const conditions: string[] = [];
   const values: unknown[] = [];
   let paramCount = 1;
 
+  // Security: Whitelist allowed sort columns to prevent SQL injection
+  const allowedSortColumns: Record<string, string> = {
+    email: 'email',
+    full_name: 'full_name',
+    created_at: 'created_at',
+    last_login: 'last_login',
+    subscription_plan: 'subscription_plan',
+    is_active: 'is_active',
+  };
+
+  // Validate and sanitize sortBy
+  const sanitizedSortBy = allowedSortColumns[sortBy] || 'created_at';
+  const sanitizedSortOrder = sortOrder.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+
   if (filters?.subscriptionPlan) {
+    // Security: Validate subscription plan value
+    if (filters.subscriptionPlan !== 'free' && filters.subscriptionPlan !== 'paid') {
+      throw new Error('Invalid subscription plan filter');
+    }
     conditions.push(`subscription_plan = $${paramCount}`);
     values.push(filters.subscriptionPlan);
     paramCount++;
@@ -191,8 +211,13 @@ export const getAllUsers = async (
   }
 
   if (filters?.search) {
+    // Security: Sanitize search input (already parameterized, but validate length)
+    const searchTerm = String(filters.search).trim();
+    if (searchTerm.length > 255) {
+      throw new Error('Search term too long');
+    }
     conditions.push(`(email ILIKE $${paramCount} OR full_name ILIKE $${paramCount})`);
-    values.push(`%${filters.search}%`);
+    values.push(`%${searchTerm}%`);
     paramCount++;
   }
 
@@ -203,10 +228,11 @@ export const getAllUsers = async (
   const countResult = await pool.query(countQuery, values);
   const total = parseInt(countResult.rows[0].count);
 
-  // Get paginated users
+  // Get paginated users with sorting
+  // Security: Use sanitized column name (not user input directly)
   const query = `
     SELECT * FROM users ${whereClause}
-    ORDER BY created_at DESC
+    ORDER BY ${sanitizedSortBy} ${sanitizedSortOrder}
     LIMIT $${paramCount} OFFSET $${paramCount + 1}
   `;
 

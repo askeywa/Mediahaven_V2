@@ -53,7 +53,7 @@ const metrics = {
 
 // CRITICAL FIX #16: Promise deduplication to prevent cache stampede
 // When multiple requests hit simultaneously, reuse the same promise
-const pendingRequests = new Map<string, Promise<any>>();
+export const pendingRequests = new Map<string, Promise<any>>();
 
 // CRITICAL FIX #17: Store interval ID to prevent memory leak
 let metricsIntervalId: NodeJS.Timeout | null = null;
@@ -71,15 +71,20 @@ if (process.env.NODE_ENV === 'production' && !metricsIntervalId) {
     // Reset metrics after logging
     metrics.reset(); // CRITICAL FIX #21: Use reset method
   }, 3600000); // Every hour
-  
-  // Allow manual cleanup if needed
+
+  // Allow manual cleanup if needed - handle multiple signals
+  const cleanup = () => {
+    if (metricsIntervalId) {
+      clearInterval(metricsIntervalId);
+      metricsIntervalId = null;
+    }
+    // Clear all pending requests on shutdown
+    pendingRequests.clear();
+  };
+
   if (typeof process !== 'undefined' && process.once) {
-    process.once('SIGTERM', () => {
-      if (metricsIntervalId) {
-        clearInterval(metricsIntervalId);
-        metricsIntervalId = null;
-      }
-    });
+    process.once('SIGTERM', cleanup);
+    process.once('SIGINT', cleanup);
   }
 }
 
@@ -210,9 +215,12 @@ export async function getCached<T>(
  */
 export async function invalidatePattern(pattern: string): Promise<void> {
   try {
+    if (__DEV__) {
+      logger.debug(`🗑️ Attempting to invalidate cache pattern: ${pattern}`);
+    }
     await cacheService.delPattern(pattern);
     if (__DEV__) {
-      logger.debug(`🗑️ Invalidated cache pattern: ${pattern}`);
+      logger.debug(`✅ Successfully invalidated cache pattern: ${pattern}`);
     }
   } catch (error) {
     // Cache invalidation failed - log but don't throw
@@ -230,12 +238,40 @@ export async function invalidatePattern(pattern: string): Promise<void> {
 export async function invalidateKeys(keys: string[]): Promise<void> {
   try {
     const promises = keys.map(key => cacheService.del(key));
-    await Promise.allSettled(promises);
+    const results = await Promise.allSettled(promises);
+    const successful = results.filter(r => r.status === 'fulfilled').length;
     if (__DEV__) {
-      logger.debug(`🗑️ Invalidated ${keys.length} cache keys`);
+      logger.debug(`🗑️ Invalidated ${successful}/${keys.length} cache keys`);
     }
   } catch (error) {
     logger.warn(`Cache invalidation failed (non-critical)`, error);
+  }
+}
+
+/**
+ * Clear all pending requests for a cache key pattern
+ * Useful when cache is invalidated to prevent stale pending requests
+ */
+export function clearPendingRequests(pattern?: string): void {
+  if (!pattern) {
+    // Clear all pending requests
+    pendingRequests.clear();
+    if (__DEV__) {
+      logger.debug(`🗑️ Cleared all pending cache requests`);
+    }
+    return;
+  }
+  
+  // Clear pending requests matching pattern
+  let cleared = 0;
+  for (const key of pendingRequests.keys()) {
+    if (key.includes(pattern)) {
+      pendingRequests.delete(key);
+      cleared++;
+    }
+  }
+  if (__DEV__ && cleared > 0) {
+    logger.debug(`🗑️ Cleared ${cleared} pending cache requests matching pattern: ${pattern}`);
   }
 }
 
@@ -247,6 +283,7 @@ export default {
   generateCacheKey,
   invalidatePattern,
   invalidateKeys,
+  clearPendingRequests,
   CACHE_TTL,
   CACHE_VERSION,
   __DEV__,

@@ -7,6 +7,7 @@ import { uploadRateLimiter } from '../middleware/security.middleware';
 import { uploadMedia } from '../utils/storage';
 import { body, param, query, validationResult } from 'express-validator';
 import logger from '../utils/logger';
+import config from '../config/environment';
 
 const router = Router();
 
@@ -35,7 +36,52 @@ const handleValidationErrors = (req: Request, res: Response, next: NextFunction)
 router.post(
   '/bulk-upload',
   requirePermission('media:upload'),
-  uploadMedia.array('files', 100), // Max 100 files
+  (req: Request, res: Response, next: NextFunction): void => {
+    // Multer middleware with error handling
+    uploadMedia.array('files', 100)(req, res, (err: any) => {
+      if (err) {
+        logger.error('Multer error:', { code: err.code, message: err.message });
+        
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          res.status(400).json({
+            success: false,
+            error: 'File too large',
+            details: `One or more files exceed the maximum file size limit (${config.upload.maxFileSize})`,
+            help: 'Please ensure all files are under the size limit.',
+          });
+          return;
+        }
+        
+        if (err.code === 'LIMIT_FILE_COUNT') {
+          res.status(400).json({
+            success: false,
+            error: 'Too many files',
+            details: 'Maximum 100 files can be uploaded at once',
+            help: 'Please upload files in smaller batches.',
+          });
+          return;
+        }
+        
+        if (err.code === 'LIMIT_UNEXPECTED_FILE') {
+          res.status(400).json({
+            success: false,
+            error: 'Unexpected file field',
+            details: 'Files must be uploaded using the "files" field name',
+          });
+          return;
+        }
+        
+        // Other multer errors
+        res.status(400).json({
+          success: false,
+          error: 'Upload error',
+          details: err.message || 'File upload failed',
+        });
+        return;
+      }
+      next();
+    });
+  },
   validateUploadedFiles,
   [
     body('folderId').isUUID().withMessage('folderId is required'),
@@ -105,6 +151,33 @@ router.post(
       return;
     } catch (error: any) {
       logger.error('Error in bulk upload:', error);
+      
+      // Handle multer-specific errors
+      if (error.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({
+          success: false,
+          error: 'File too large',
+          details: `One or more files exceed the maximum file size limit (${config.upload.maxFileSize})`,
+          help: 'Please ensure all files are under the size limit.',
+        });
+      }
+      
+      if (error.code === 'LIMIT_FILE_COUNT') {
+        return res.status(400).json({
+          success: false,
+          error: 'Too many files',
+          details: 'Maximum 100 files can be uploaded at once',
+          help: 'Please upload files in smaller batches.',
+        });
+      }
+      
+      if (error.code === 'LIMIT_UNEXPECTED_FILE') {
+        return res.status(400).json({
+          success: false,
+          error: 'Unexpected file field',
+          details: 'Files must be uploaded using the "files" field name',
+        });
+      }
       
       // Check if it's a multer file filter error
       if (error.message && error.message.includes('Invalid file type')) {

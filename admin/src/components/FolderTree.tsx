@@ -5,7 +5,6 @@ import {
   ListItem,
   ListItemButton,
   ListItemIcon,
-  ListItemText,
   Collapse,
   IconButton,
   Typography,
@@ -20,6 +19,7 @@ import {
   MoreVert,
 } from '@mui/icons-material';
 import { FolderTreeNode } from '../types/folder.types';
+import FolderAccessTags from './FolderAccessTags';
 
 interface FolderTreeProps {
   folders: FolderTreeNode[];
@@ -113,50 +113,124 @@ const FolderItem: React.FC<FolderItemProps> = ({
           },
         }}
       >
-        <ListItemButton onClick={handleSelect} selected={isSelected}>
-          <ListItemIcon sx={{ minWidth: 32 }}>
+        <ListItemButton 
+          onClick={handleSelect} 
+          selected={isSelected}
+          sx={{
+            py: 1,
+            px: 1.5,
+            minHeight: 'auto',
+            '&.Mui-selected': {
+              bgcolor: 'primary.light',
+              color: 'primary.contrastText',
+              '&:hover': {
+                bgcolor: 'primary.main',
+              },
+            },
+          }}
+        >
+          {/* Expand/Collapse Icon */}
+          <ListItemIcon sx={{ minWidth: 28, mr: 0.5 }}>
             {hasChildren ? (
               <IconButton
                 size="small"
                 onClick={handleToggle}
-                sx={{ p: 0.5 }}
+                sx={{ p: 0.25, width: 20, height: 20 }}
               >
                 {expanded ? <ExpandMore fontSize="small" /> : <ChevronRight fontSize="small" />}
               </IconButton>
             ) : (
-              <Box sx={{ width: 24 }} />
+              <Box sx={{ width: 20 }} />
             )}
           </ListItemIcon>
-          <ListItemIcon sx={{ minWidth: 32 }}>
+          
+          {/* Folder Icon */}
+          <ListItemIcon sx={{ minWidth: 32, mr: 1, alignSelf: 'center' }}>
             {expanded ? (
-              <FolderOpenIcon sx={{ color: folder.color || 'primary.main' }} />
+              <FolderOpenIcon 
+                sx={{ 
+                  color: folder.color || 'primary.main',
+                  fontSize: 24,
+                }} 
+              />
             ) : (
-              <FolderIcon sx={{ color: folder.color || 'primary.main' }} />
+              <FolderIcon 
+                sx={{ 
+                  color: folder.color || 'primary.main',
+                  fontSize: 24,
+                }} 
+              />
             )}
           </ListItemIcon>
-          <ListItemText
-            primary={
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Typography variant="body2">{folder.name}</Typography>
-                {folder.mediaCount !== undefined && (
-                  <Typography variant="caption" color="text.secondary">
-                    ({folder.mediaCount})
+          
+          {/* Folder Info - Two Row Layout */}
+          <Box sx={{ flex: 1, minWidth: 0, py: 0.5 }}>
+            {/* Row 1: Folder Name + Item Count */}
+            <Box 
+              sx={{ 
+                display: 'flex', 
+                alignItems: 'center', 
+                gap: 0.75,
+                mb: 0.25,
+                minHeight: 20,
+              }}
+            >
+              <Typography 
+                variant="body2" 
+                sx={{ 
+                  fontWeight: 500,
+                  fontSize: '0.875rem',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  flex: 1,
+                }}
+              >
+                {folder.name}
+              </Typography>
+              {folder.mediaCount !== undefined && folder.mediaCount > 0 && (
+                <>
+                  <Typography 
+                    component="span" 
+                    sx={{ 
+                      color: 'text.secondary',
+                      fontSize: '0.75rem',
+                      mx: 0.25,
+                    }}
+                  >
+                    ·
                   </Typography>
-                )}
-              </Box>
-            }
-            secondary={
-              folder.isArchived ? (
-                <Typography variant="caption" color="warning.main">
+                  <Typography 
+                    variant="caption" 
+                    color="text.secondary" 
+                    sx={{ 
+                      fontSize: '0.75rem',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {folder.mediaCount} {folder.mediaCount === 1 ? 'item' : 'items'}
+                  </Typography>
+                </>
+              )}
+            </Box>
+            
+            {/* Row 2: Tags */}
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minHeight: 20 }}>
+              {folder.isArchived && (
+                <Typography 
+                  variant="caption" 
+                  color="warning.main" 
+                  sx={{ 
+                    fontSize: '0.65rem',
+                    mr: 0.5,
+                  }}
+                >
                   Archived
                 </Typography>
-              ) : folder.visibility === 'premium' ? (
-                <Typography variant="caption" color="secondary.main">
-                  Premium
-                </Typography>
-              ) : null
-            }
-          />
+              )}
+              <FolderAccessTags folder={folder} size="small" />
+            </Box>
+          </Box>
           <Box sx={{ display: 'flex', gap: 0.5 }}>
             <Tooltip title="Create Subfolder">
               <IconButton

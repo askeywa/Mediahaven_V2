@@ -35,22 +35,24 @@ export interface MemoryWindow {
  */
 export function calculateVisibleItems(
   screenDimensions?: ScaledSize,
-  numColumns: number = 2
+  numColumns: number = 3
 ): VisibleItemCalculation {
   const { width, height } = screenDimensions || Dimensions.get('window');
   
-  // Calculate card dimensions (same logic as MediaCard)
-  const horizontalPadding = spacing.xl * 2; // Left + right padding
-  const horizontalSpacing = spacing.xl * (numColumns + 1); // Spacing between columns
-  const cardWidth = (width - horizontalPadding - horizontalSpacing) / numColumns;
-  const cardHeight = cardWidth * 0.75; // MediaCard uses 0.75 aspect ratio
+  // Calculate card dimensions (same logic as ThumbnailItem)
+  // 3-column layout with minimal spacing (2px gaps, 8px padding)
+  const horizontalPadding = spacing.sm * 2; // 8px left + 8px right = 16px total
+  const horizontalGap = 2; // 2px gap between columns
+  const totalGaps = horizontalGap * (numColumns - 1); // 2 gaps for 3 columns = 4px
+  const cardWidth = (width - horizontalPadding - totalGaps) / numColumns;
+  const cardHeight = cardWidth * 1.0; // Square (1:1) aspect ratio
   
   // Account for header height (approximate)
   const headerHeight = 100; // Approximate header height
   const availableHeight = height - headerHeight;
   
   // Calculate how many rows fit on screen
-  const verticalSpacing = spacing.md; // Margin bottom between cards
+  const verticalSpacing = 2; // 2px gap between rows (minimal spacing)
   const rowsPerScreen = Math.floor(
     availableHeight / (cardHeight + verticalSpacing)
   );
@@ -175,8 +177,8 @@ export class ScrollTracker {
  */
 export function getItemLayout(
   cardHeight: number,
-  verticalSpacing: number = spacing.md,
-  numColumns: number = 2
+  verticalSpacing: number = 2, // 2px vertical gap (minimal spacing)
+  numColumns: number = 3
 ) {
   const rowHeight = cardHeight + verticalSpacing;
   
